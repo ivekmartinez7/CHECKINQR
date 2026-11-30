@@ -122,6 +122,26 @@ class ReleaseTests(TestCase):
         self.client.force_login(self.viewer)
         self.assertEqual(self.client.get(reverse('dashboard')).status_code, 403)
 
+    def test_guest_forms_can_save_when_no_roles_exist(self):
+        self.client.force_login(self.admin)
+        dashboard = reverse('dashboard')
+        edit = reverse('edit_guest', args=[self.guest.pk])
+        for url in (dashboard, edit):
+            with self.subTest(url=url):
+                page = self.client.get(url)
+                self.assertContains(page, '<select id="guest-role" name="role"><option value="">Sin rol</option></select>', html=True)
+                self.assertContains(page, 'agregar una etiqueta')
+
+        guest_data = {'name': 'Invitada sin rol', 'role': '', 'passes': '1', 'email': '', 'phone': '', 'school': ''}
+        self.assertRedirects(self.client.post(dashboard, guest_data), dashboard)
+        self.assertIsNone(Guest.objects.get(name=guest_data['name']).role_id)
+
+        guest_data['name'] = 'Nombre actualizado'
+        self.assertRedirects(self.client.post(edit, guest_data), dashboard)
+        self.guest.refresh_from_db()
+        self.assertEqual(self.guest.name, guest_data['name'])
+        self.assertIsNone(self.guest.role_id)
+
     def test_whatsapp_phone_normalization(self):
         for phone in ('228 123 4567', '+52 (228) 123-4567', '+52 1 228-123-4567'):
             self.assertEqual(whatsapp_phone(phone), '5212281234567')

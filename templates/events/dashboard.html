@@ -393,12 +393,17 @@
             <label>Cantidad de Pases</label>
             <input type="number" id="passes-input" name="passes" value="1" min="1" max="10" required>
             
-            <label>Rol</label>
-            <select name="role" required>
+            <label for="guest-role">Rol</label>
+            <select id="guest-role" name="role"{% if roles %} required{% endif %}>
                 {% for r in roles %}
                     <option value="{{ r.name }}">{{ r.name }}</option>
+                {% empty %}
+                    <option value="">Sin rol</option>
                 {% endfor %}
             </select>
+            {% if not roles %}
+                <p class="mini-note">Puedes guardar sin rol o <a href="{% url 'manage_roles' %}">agregar una etiqueta</a>.</p>
+            {% endif %}
 
             <label>Escuela / Servicio (Opcional)</label>
             <input type="text" name="school" placeholder="Ej. Primaria Rébsamen">
@@ -562,7 +567,7 @@
         const passesInput = document.getElementById('passes-input');
         const groupAmountInput = document.getElementById('group-amount-input');
         const companionsContainer = document.getElementById('companions-container');
-        const roleOptions = `{% for r in roles %}<option value="{{ r.name|escapejs }}">{{ r.name|escapejs }}</option>{% endfor %}`;
+        const roleOptions = `{% for r in roles %}<option value="{{ r.name|escapejs }}">{{ r.name|escapejs }}</option>{% empty %}<option value="">Sin rol</option>{% endfor %}`;
 
         function splitAmount(total, passes) {
             const cents = Math.round((Number(total) || 0) * 100);

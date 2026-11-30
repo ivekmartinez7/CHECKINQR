@@ -99,12 +99,17 @@
             </div>
             
             <div>
-            <label>Rol</label>
-            <select name="role" required>
+            <label for="guest-role">Rol</label>
+            <select id="guest-role" name="role"{% if roles %} required{% endif %}>
                 {% for r in roles %}
                     <option value="{{ r.name }}" {% if guest.role.id == r.id %}selected{% endif %}>{{ r.name }}</option>
+                {% empty %}
+                    <option value="">Sin rol</option>
                 {% endfor %}
             </select>
+            {% if not roles %}
+                <p class="mini-note">Puedes guardar sin rol o <a href="{% url 'manage_roles' %}">agregar una etiqueta</a>.</p>
+            {% endif %}
             </div>
             
             <div class="full">
@@ -153,7 +158,7 @@
         const passesInput = document.getElementById('passes-input');
         const groupAmountInput = document.getElementById('group-amount-input');
         const companionsContainer = document.getElementById('companions-container');
-        const roleOptions = `{% for r in roles %}<option value="{{ r.name|escapejs }}">{{ r.name|escapejs }}</option>{% endfor %}`;
+        const roleOptions = `{% for r in roles %}<option value="{{ r.name|escapejs }}">{{ r.name|escapejs }}</option>{% empty %}<option value="">Sin rol</option>{% endfor %}`;
         const existingCompanions = [
             {% for companion in companions %}
             {
