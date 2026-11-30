@@ -191,6 +191,33 @@ class ReleaseTests(TestCase):
             self.assertEqual(self.client.get(reverse(name, args=[self.guest.pk])).status_code, 405)
         self.assertTrue(Guest.objects.filter(pk=self.guest.pk).exists())
 
+    def test_dashboard_and_ticket_show_only_positive_balances(self):
+        self.client.force_login(self.admin)
+        dashboard_url = reverse('dashboard')
+        ticket_url = reverse('guest_ticket', args=[self.guest.uuid])
+        for paid, balance in (('0.00', '350.00'), ('321.04', '28.96'), ('350.00', None), ('375.00', None)):
+            with self.subTest(paid=paid):
+                self.guest.amount_paid = paid
+                self.guest.save(update_fields=['amount_paid'])
+                dashboard = self.client.get(dashboard_url)
+                ticket = Client().get(ticket_url)
+                if balance:
+                    self.assertContains(dashboard, f'Saldo pendiente ${balance}', count=1)
+                    self.assertContains(ticket, f'Saldo pendiente ${balance} MXN', count=1)
+                else:
+                    self.assertNotContains(dashboard, 'Saldo pendiente')
+                    self.assertNotContains(ticket, 'Saldo pendiente')
+
+    def test_group_ticket_shows_each_outstanding_balance(self):
+        Guest.objects.create(name='Pase con anticipo', parent=self.guest, guest_type='companion', amount_paid='175.00')
+        Guest.objects.create(name='Pase liquidado', parent=self.guest, guest_type='companion', amount_paid='350.00')
+
+        ticket = self.client.get(reverse('guest_ticket', args=[self.guest.uuid]))
+        self.assertContains(ticket, 'Pase liquidado')
+        self.assertContains(ticket, 'Saldo pendiente', count=2)
+        self.assertContains(ticket, 'Saldo pendiente $28.96 MXN')
+        self.assertContains(ticket, 'Saldo pendiente $175.00 MXN')
+
     def test_staff_chat_protects_writes_and_admin_history(self):
         client = Client(enforce_csrf_checks=True)
         client.force_login(self.staff)

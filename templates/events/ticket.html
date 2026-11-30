@@ -212,6 +212,12 @@
             margin-top: 0.2rem;
         }
 
+        .payment-note {
+            color: var(--text-muted);
+            font-size: 0.82rem;
+            margin: -0.75rem 0 1.25rem;
+        }
+
         .member-status {
             border-radius: 8px;
             padding: 0.35rem 0.55rem;
@@ -359,6 +365,9 @@
                         <div>
                             <div class="group-member-name">{{ member.name }}</div>
                             <div class="group-member-meta">{{ member.get_guest_type_display }} · {{ member.role.name|default:"Sin Rol" }}</div>
+                            {% with balance=member.balance_due %}
+                                {% if balance %}<div class="group-member-meta">Saldo pendiente ${{ balance|floatformat:2 }} MXN</div>{% endif %}
+                            {% endwith %}
                         </div>
                         {% if member.is_checked_in %}
                         <span class="member-status member-checked">Ingresó</span>
@@ -368,6 +377,10 @@
                     </div>
                     {% endfor %}
                 </div>
+                {% else %}
+                    {% with balance=ticket_holder.balance_due %}
+                        {% if balance %}<p class="payment-note">Saldo pendiente ${{ balance|floatformat:2 }} MXN</p>{% endif %}
+                    {% endwith %}
                 {% endif %}
 
                 <!-- Info Grid -->

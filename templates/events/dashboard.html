@@ -494,7 +494,12 @@
                         <br><small style="color: var(--text-muted);">{{ guest.get_gender_display }}</small>
                         {% endif %}
                     </td>
-                    <td>${{ guest.amount_paid|floatformat:2 }}</td>
+                    <td>
+                        ${{ guest.amount_paid|floatformat:2 }}
+                        {% with balance=guest.balance_due %}
+                            {% if balance %}<div class="guest-meta">Saldo pendiente ${{ balance|floatformat:2 }}</div>{% endif %}
+                        {% endwith %}
+                    </td>
                     <td><strong>#{{ guest.raffle_number }}</strong></td>
                     <td>
                         {% if guest.is_checked_in %}

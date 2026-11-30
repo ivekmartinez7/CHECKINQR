@@ -1,5 +1,7 @@
 import uuid
 import random
+from decimal import Decimal
+
 from django.db import models
 from django.conf import settings
 from django.db import IntegrityError, transaction
@@ -51,6 +53,10 @@ class Guest(models.Model):
     is_checked_in = models.BooleanField(default=False, verbose_name="¿Asistió?")
     checked_in_at = models.DateTimeField(blank=True, null=True, verbose_name="Fecha de Ingreso")
     created_at = models.DateTimeField(auto_now_add=True)
+
+    @property
+    def balance_due(self):
+        return max(settings.EVENT_PASS_PRICE - Decimal(str(self.amount_paid)), Decimal('0.00'))
 
     def save(self, *args, **kwargs):
         if self.raffle_number is not None:

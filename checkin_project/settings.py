@@ -13,6 +13,7 @@ https://docs.djangoproject.com/en/5.2/ref/settings/
 import os
 from base64 import b64decode
 from binascii import Error as Base64Error
+from decimal import Decimal
 from pathlib import Path
 from dotenv import load_dotenv
 from django.core.exceptions import ImproperlyConfigured
@@ -219,6 +220,7 @@ LOGOUT_REDIRECT_URL = 'login'
 
 EVENT_NAME = os.getenv('EVENT_NAME') or ('Boleto de acceso' if IS_RENDER else 'Día del Maestro')
 EVENT_DATE_LABEL = os.getenv('EVENT_DATE_LABEL') or ('' if IS_RENDER else '18 de junio, 13:00 h')
+EVENT_PASS_PRICE = Decimal('350.00')
 if IS_RENDER:
     default_location_name = 'Salón de eventos de la Torre Halcón'
     default_location_address = (
