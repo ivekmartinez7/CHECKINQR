@@ -16,7 +16,7 @@ from binascii import Error as Base64Error
 from pathlib import Path
 from dotenv import load_dotenv
 from django.core.exceptions import ImproperlyConfigured
-from urllib.parse import parse_qs, unquote, urlsplit
+from urllib.parse import parse_qs, quote, unquote, urlencode, urlsplit
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -219,6 +219,19 @@ LOGOUT_REDIRECT_URL = 'login'
 
 EVENT_NAME = os.getenv('EVENT_NAME') or ('Boleto de acceso' if IS_RENDER else 'Día del Maestro')
 EVENT_DATE_LABEL = os.getenv('EVENT_DATE_LABEL') or ('' if IS_RENDER else '18 de junio, 13:00 h')
-EVENT_LOCATION_NAME = os.getenv('EVENT_LOCATION_NAME', '' if IS_RENDER else 'Salón Quinta Tecuanapan')
-EVENT_LOCATION_ADDRESS = os.getenv('EVENT_LOCATION_ADDRESS', '' if IS_RENDER else 'Del Campesino 40, Obrero Campesina, 91020 Xalapa-Enríquez, Ver.')
-EVENT_LOCATION_MAP_URL = os.getenv('EVENT_LOCATION_MAP_URL', '' if IS_RENDER else 'https://www.google.com/maps/search/?api=1&query=Sal%C3%B3n%20Quinta%20Tecuanapan%2C%20Del%20Campesino%2040%2C%20Obrero%20Campesina%2C%2091020%20Xalapa-Enr%C3%ADquez%2C%20Ver.')
+if IS_RENDER:
+    default_location_name = 'Salón de eventos de la Torre Halcón'
+    default_location_address = (
+        'Av. de los Álamos núm. 9, entre Av. de los Laureles y Av. de las Aralias, '
+        'Fracc. La Pradera, Emiliano Zapata, Veracruz'
+    )
+    default_map_query = 'Av. de los Álamos 9, La Pradera, Emiliano Zapata, Veracruz'
+else:
+    default_location_name = 'Salón Quinta Tecuanapan'
+    default_location_address = 'Del Campesino 40, Obrero Campesina, 91020 Xalapa-Enríquez, Ver.'
+    default_map_query = f'{default_location_name}, {default_location_address}'
+
+EVENT_LOCATION_NAME = os.getenv('EVENT_LOCATION_NAME', default_location_name)
+EVENT_LOCATION_ADDRESS = os.getenv('EVENT_LOCATION_ADDRESS', default_location_address)
+map_parameters = urlencode({'api': '1', 'query': default_map_query}, quote_via=quote)
+EVENT_LOCATION_MAP_URL = os.getenv('EVENT_LOCATION_MAP_URL', f'https://www.google.com/maps/search/?{map_parameters}')
