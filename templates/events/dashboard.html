@@ -1,4 +1,5 @@
 {% extends 'base.html' %}
+{% load static %}
 
 {% block extra_css %}
 <style>
@@ -361,7 +362,7 @@
     <div class="glass-panel stat-card" style="position: relative; min-height: 200px;">
         <canvas id="attendanceChart"></canvas>
     </div>
-    {% if request.user.is_superuser %}
+    {% if request.user.is_superuser and not current_event.is_archived %}
     <div class="glass-panel stat-card" style="display: flex; flex-direction: column; justify-content: center;">
         <h3 style="margin-top: 0;">Importación Masiva</h3>
         <p style="font-size: 0.85rem; color: var(--text-muted);">Sube un archivo .xlsx con: Nombre, Correo, Teléfono, Pases, Rol, Escuela/Servicio, Género, Total Pagado.</p>
@@ -371,11 +372,21 @@
             <button type="submit" class="btn btn-secondary" style="width: 100%;">Importar y Enviar</button>
         </form>
     </div>
+    {% elif request.user.is_superuser and current_event.is_archived and total == 0 %}
+    <div class="glass-panel stat-card" style="display: flex; flex-direction: column; justify-content: center;">
+        <h3 style="margin-top: 0;">Importar Respaldo Histórico</h3>
+        <p style="font-size: 0.85rem; color: var(--text-muted);">Este histórico está vacío. Puedes cargar su Excel (.xlsx) una sola vez sin enviar correos; después quedará bloqueado en solo lectura.</p>
+        <form action="{% url 'import_excel' %}" method="POST" enctype="multipart/form-data">
+            {% csrf_token %}
+            <input type="file" name="excel_file" accept=".xlsx, .xls" required style="margin-bottom: 1rem; width: 100%;">
+            <button type="submit" class="btn btn-secondary" style="width: 100%;">Cargar respaldo (.xlsx)</button>
+        </form>
+    </div>
     {% endif %}
 </div>
 
-<div class="dashboard-grid {% if not request.user.is_superuser %}full-width-grid{% endif %}">
-    {% if request.user.is_superuser %}
+<div class="dashboard-grid {% if not request.user.is_superuser or current_event.is_archived %}full-width-grid{% endif %}">
+    {% if request.user.is_superuser and not current_event.is_archived %}
     <div class="glass-panel form-card">
         <h2>Registrar Invitado</h2>
         <p class="section-note">Captura al titular. Los acompañantes sólo necesitan nombre; teléfono, correo y datos generales quedan ligados al titular.</p>
@@ -421,6 +432,8 @@
             <p class="mini-note">Se reparte entre los pases para que el corte de caja muestre cada boleto por separado.</p>
 
             <div id="companions-container"></div>
+
+            {% include 'events/partials/face_capture_field.html' with has_face_profile=False allow_clear=False %}
             
             <button type="submit" class="btn" style="width: 100%;">Agregar Invitado</button>
         </form>
@@ -430,16 +443,28 @@
     <div class="glass-panel table-container table-card">
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem; flex-wrap: wrap; gap: 0.5rem;">
             <div>
-                <h2 style="margin: 0;">Lista de Invitados</h2>
-                <p class="section-note" style="margin-bottom: 0;">Acciones rápidas para boleto dinámico, correo, edición y check-in.</p>
+                <h2 style="margin: 0;">Lista de Invitados — {{ current_event.name }}</h2>
+                <p class="section-note" style="margin-bottom: 0;">
+                    {% if current_event.is_archived %}
+                    Consulta histórica en solo lectura. Puedes revisar boletos, reportes y descargar respaldos.
+                    {% else %}
+                    Acciones rápidas para boleto dinámico, correo, edición y check-in.
+                    {% endif %}
+                </p>
             </div>
             <div class="toolbar">
                 {% if request.user.is_superuser %}
+                <a href="{% url 'manage_events' %}" class="btn btn-secondary">Eventos</a>
+                {% if not current_event.is_archived %}
                 <a href="{% url 'raffle' %}" class="btn btn-accent-alt">Sorteo</a>
+                {% endif %}
                 <a href="/report/executive/" class="btn">Reporte</a>
+                {% if not current_event.is_archived %}
                 <a href="/survey/questions/" class="btn btn-secondary">Encuesta</a>
                 <a href="{% url 'manage_roles' %}" class="btn btn-secondary">Roles</a>
                 <a href="{% url 'manage_staff' %}" class="btn btn-secondary">Staff</a>
+                {% endif %}
+                <a href="{% url 'export_event_backup_json' current_event.pk %}" class="btn btn-secondary">Respaldo JSON</a>
                 <a href="{% url 'export_excel' %}" class="btn btn-secondary">Excel</a>
                 <a href="{% url 'export_pdf' %}" class="btn btn-danger">PDF</a>
                 {% else %}
@@ -466,15 +491,18 @@
                     <td>
                         <div class="guest-primary">{{ guest.name }}</div>
                         <div class="guest-meta">{{ guest.email|default:'Sin correo' }}</div>
+                        {% if guest.has_face_profile %}
+                        <div class="guest-meta"><span class="face-pill" data-state="saved">Rostro registrado</span></div>
+                        {% endif %}
                         {% if guest.parent %}
                         <div class="guest-meta">Titular: {{ guest.parent.name }}</div>
                         {% endif %}
                     </td>
                     <td>
                         {{ guest.phone|default:'-' }}<br>
-                        {% if guest.whatsapp_link %}
+                        {% if guest.whatsapp_link and not current_event.is_archived %}
                         <a href="{{ guest.whatsapp_link }}" target="_blank" rel="noopener noreferrer" class="qr-link">Enviar boleto por WhatsApp</a>
-                        {% elif guest.phone %}
+                        {% elif guest.phone and not current_event.is_archived %}
                         <span class="action-muted">Revisa el número</span>
                         {% endif %}
                     </td>
@@ -504,7 +532,7 @@
                     <td>
                         {% if guest.is_checked_in %}
                             <span class="status-badge status-yes">Asistió</span>
-                            {% if request.user.is_superuser %}
+                            {% if request.user.is_superuser and not current_event.is_archived %}
                             <form action="{% url 'reset_checkin' guest.pk %}" method="post" style="display:inline" onsubmit="return confirm('¿Regresar este pase a Pendiente?');">{% csrf_token %}<button type="submit" class="qr-link">Volver a pendiente</button></form>
                             {% endif %}
                         {% else %}
@@ -518,16 +546,20 @@
                             <button type="button" class="action-btn copy-ticket-btn" data-url="{{ guest.ticket_url }}" title="Copiar link del boleto">Copiar link</button>
                             {% if guest.email %}
                             <button type="button" class="action-btn copy-email-btn" data-email="{{ guest.email }}" title="Copiar correo">Copiar correo</button>
+                            {% if not current_event.is_archived %}
                             <form action="{% url 'resend_email' guest.pk %}" method="post" style="display:inline">{% csrf_token %}<button type="submit" class="action-btn action-warn">Reenviar correo</button></form>
+                            {% endif %}
                             {% else %}
                             <span class="action-muted">Sin correo</span>
                             {% endif %}
+                            {% if not current_event.is_archived %}
                             <a href="/survey/{{ guest.uuid }}/" target="_blank" class="action-btn" title="Encuesta">Encuesta</a>
                             {% if not guest.is_checked_in %}
                             <button type="button" class="action-btn action-primary manual-checkin-btn" data-url="{% url 'manual_checkin' guest.pk %}" data-name="{{ guest.name }}" title="Marcar asistencia después de identificar al invitado">Check-in manual</button>
                             {% endif %}
                             <a href="{% url 'edit_guest' guest.pk %}" class="action-btn" title="Editar">Editar</a>
                             <form action="{% url 'delete_guest' guest.pk %}" method="post" style="display:inline" onsubmit="return confirm('¿Seguro que deseas eliminar a este invitado?');">{% csrf_token %}<button type="submit" class="action-btn action-danger">Eliminar</button></form>
+                            {% endif %}
                         </div>
                         {% else %}
                         <a href="{% url 'guest_ticket' guest.uuid %}" target="_blank" class="action-btn action-primary" title="Abrir boleto dinámico">Boleto</a>
@@ -537,7 +569,7 @@
                 {% empty %}
                 <tr>
                     <td colspan="8" style="text-align: center; padding: 2rem; color: var(--text-muted);">
-                        No hay invitados registrados aún.
+                        No hay invitados registrados aún en {{ current_event.name }}.
                     </td>
                 </tr>
                 {% endfor %}
@@ -566,6 +598,7 @@
 {% endblock %}
 
 {% block extra_js %}
+<script src="{% static 'events/face-checkin.js' %}"></script>
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.5.1/dist/chart.umd.min.js"></script>
 <script>
     document.addEventListener("DOMContentLoaded", function() {

@@ -1,0 +1,321 @@
+{% extends 'base.html' %}
+
+{% block extra_css %}
+<style>
+    .events-grid {
+        display: grid;
+        grid-template-columns: minmax(300px, 0.95fr) minmax(0, 1.55fr);
+        gap: 1.25rem;
+        align-items: start;
+    }
+
+    .event-list {
+        display: grid;
+        gap: 1rem;
+    }
+
+    .event-card {
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        padding: 1rem;
+        background: rgba(15, 23, 42, 0.55);
+    }
+
+    .event-card.is-active {
+        border-color: rgba(20, 184, 166, 0.55);
+    }
+
+    .event-card.is-archived {
+        border-color: rgba(245, 158, 11, 0.45);
+    }
+
+    .event-card-head {
+        display: flex;
+        justify-content: space-between;
+        align-items: flex-start;
+        gap: 0.75rem;
+        flex-wrap: wrap;
+        margin-bottom: 0.5rem;
+    }
+
+    .event-card-title {
+        font-size: 1.1rem;
+        font-weight: 800;
+        margin: 0;
+    }
+
+    .event-badge {
+        display: inline-flex;
+        align-items: center;
+        padding: 0.25rem 0.65rem;
+        border-radius: 999px;
+        font-size: 0.75rem;
+        font-weight: 800;
+    }
+
+    .badge-active {
+        background: rgba(16, 185, 129, 0.16);
+        color: #6ee7b7;
+        border: 1px solid rgba(16, 185, 129, 0.35);
+    }
+
+    .badge-archived {
+        background: rgba(245, 158, 11, 0.16);
+        color: #fde68a;
+        border: 1px solid rgba(245, 158, 11, 0.35);
+    }
+
+    .badge-open {
+        background: rgba(148, 163, 184, 0.14);
+        color: var(--text-soft);
+        border: 1px solid var(--border);
+    }
+
+    .event-meta {
+        color: var(--text-muted);
+        font-size: 0.85rem;
+        margin: 0.2rem 0;
+        line-height: 1.45;
+    }
+
+    .event-stats {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.75rem;
+        margin: 0.7rem 0;
+        font-size: 0.86rem;
+        font-weight: 700;
+        color: var(--text-soft);
+    }
+
+    .event-actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.5rem;
+        margin-top: 0.75rem;
+    }
+
+    .event-actions .btn,
+    .event-actions form button {
+        min-height: 44px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 0.86rem;
+        padding: 0.5rem 0.85rem;
+    }
+
+    .event-edit-details {
+        margin-top: 0.85rem;
+        border-top: 1px solid var(--border);
+        padding-top: 0.75rem;
+    }
+
+    .event-edit-details summary {
+        cursor: pointer;
+        font-weight: 700;
+        color: var(--accent);
+        font-size: 0.88rem;
+        padding: 0.25rem 0;
+    }
+
+    .event-edit-form {
+        margin-top: 0.85rem;
+    }
+
+    .checkbox-row {
+        display: flex;
+        align-items: center;
+        gap: 0.6rem;
+        margin: 0.35rem 0 1rem;
+    }
+
+    .checkbox-row input[type="checkbox"] {
+        width: 1.2rem;
+        height: 1.2rem;
+        margin: 0;
+        accent-color: var(--accent);
+    }
+
+    .checkbox-row label {
+        margin: 0;
+        font-size: 0.9rem;
+        color: var(--text-main);
+    }
+
+    .messages-stack {
+        margin-bottom: 1rem;
+        display: grid;
+        gap: 0.5rem;
+    }
+
+    .alert-item {
+        padding: 0.85rem 1rem;
+        border-radius: 8px;
+        background: rgba(16, 185, 129, 0.16);
+        border-left: 4px solid var(--success);
+    }
+
+    .alert-item.alert-error {
+        background: rgba(239, 68, 68, 0.18);
+        border-left-color: var(--danger);
+    }
+
+    @media (max-width: 960px) {
+        .events-grid {
+            grid-template-columns: 1fr;
+        }
+    }
+</style>
+{% endblock %}
+
+{% block content %}
+<div style="margin-bottom: 1rem; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.5rem;">
+    <div>
+        <h1 style="margin: 0;">Gestión de Eventos</h1>
+        <p style="color: var(--text-muted); margin: 0.25rem 0 0;">Consulta eventos históricos protegidos, edita el evento actual o crea eventos nuevos con datos limpios.</p>
+    </div>
+    <a href="{% url 'dashboard' %}" class="btn btn-secondary">← Volver al Dashboard</a>
+</div>
+
+{% if messages %}
+<div class="messages-stack" role="status" aria-live="polite">
+    {% for message in messages %}
+    <div class="alert-item {% if message.tags == 'error' %}alert-error{% endif %}">{{ message }}</div>
+    {% endfor %}
+</div>
+{% endif %}
+
+<div class="events-grid">
+    <div class="glass-panel">
+        <h2 id="new-event-heading">Crear Nuevo Evento</h2>
+        <p style="color: var(--text-muted); font-size: 0.86rem; margin-top: 0;">Cada nuevo evento inicia con lista limpia (0 invitados) y numeración de rifa propia.</p>
+        <form method="POST" action="{% url 'manage_events' %}" aria-labelledby="new-event-heading">
+            {% csrf_token %}
+            <input type="hidden" name="action" value="create">
+
+            <label for="new-event-name">Nombre del Evento</label>
+            <input type="text" id="new-event-name" name="name" required maxlength="255" placeholder="Ej. Posada Anual D-I-249">
+
+            <label for="new-event-date">Fecha y Hora (Opcional)</label>
+            <input type="text" id="new-event-date" name="date_label" maxlength="255" placeholder="Ej. 15 de diciembre, 9:00 h">
+
+            <label for="new-event-price">Precio del Pase ($ MXN)</label>
+            <input type="number" id="new-event-price" name="pass_price" value="350.00" min="0" step="0.01" required>
+
+            <label for="new-event-location">Lugar / Salón (Opcional)</label>
+            <input type="text" id="new-event-location" name="location_name" maxlength="255" value="{{ default_location_name }}" placeholder="Nombre del salón o sede">
+
+            <label for="new-event-address">Dirección (Opcional)</label>
+            <textarea id="new-event-address" name="location_address" rows="2" placeholder="Calle, colonia, ciudad">{{ default_location_address }}</textarea>
+
+            <label for="new-event-map">Enlace de Google Maps (Opcional)</label>
+            <input type="url" id="new-event-map" name="location_map_url" maxlength="500" placeholder="Se genera automáticamente si lo dejas vacío">
+
+            <div class="checkbox-row">
+                <input type="checkbox" id="new-event-active" name="set_active" value="1" checked>
+                <label for="new-event-active">Establecer como evento activo actual</label>
+            </div>
+
+            <button type="submit" class="btn" style="width: 100%; min-height: 48px;">Crear Evento con Datos Limpios</button>
+        </form>
+    </div>
+
+    <div class="glass-panel">
+        <h2>Eventos Registrados</h2>
+        <div class="event-list">
+            {% for ev in events_list %}
+            <div class="event-card {% if ev.is_active %}is-active{% elif ev.is_archived %}is-archived{% endif %}">
+                <div class="event-card-head">
+                    <h3 class="event-card-title">{{ ev.name }}</h3>
+                    {% if ev.is_archived %}
+                    <span class="event-badge badge-archived">Histórico · Solo lectura</span>
+                    {% elif ev.is_active %}
+                    <span class="event-badge badge-active">Evento Actual</span>
+                    {% else %}
+                    <span class="event-badge badge-open">Abierto</span>
+                    {% endif %}
+                </div>
+
+                {% if ev.date_label %}
+                <p class="event-meta"><strong>Fecha:</strong> {{ ev.date_label }}</p>
+                {% endif %}
+                {% if ev.location_name %}
+                <p class="event-meta"><strong>Lugar:</strong> {{ ev.location_name }}</p>
+                {% endif %}
+                {% if ev.location_address %}
+                <p class="event-meta">{{ ev.location_address }}</p>
+                {% endif %}
+                <p class="event-meta"><strong>Precio del pase:</strong> ${{ ev.pass_price|floatformat:2 }}</p>
+
+                <div class="event-stats">
+                    <span>Invitados: {{ ev.guest_count }}</span>
+                    <span>Ingresaron: {{ ev.checked_in_count }}</span>
+                    <span>Caja: ${{ ev.total_paid|default:0|floatformat:2 }}</span>
+                </div>
+
+                <div class="event-actions">
+                    <form method="POST" action="{% url 'switch_event' %}">
+                        {% csrf_token %}
+                        <input type="hidden" name="event_id" value="{{ ev.pk }}">
+                        <input type="hidden" name="next" value="{% url 'dashboard' %}">
+                        <button type="submit" class="btn">Ver en Dashboard</button>
+                    </form>
+
+                    <a href="{% url 'export_event_backup_json' ev.pk %}" class="btn btn-secondary">Respaldo JSON</a>
+
+                    {% if not ev.is_archived and not ev.is_active %}
+                    <form method="POST" action="{% url 'manage_events' %}">
+                        {% csrf_token %}
+                        <input type="hidden" name="action" value="set_active">
+                        <input type="hidden" name="event_id" value="{{ ev.pk }}">
+                        <button type="submit" class="btn btn-success">Marcar como actual</button>
+                    </form>
+                    {% endif %}
+
+                    {% if not ev.is_archived %}
+                    <form method="POST" action="{% url 'manage_events' %}" onsubmit="return confirm('¿Archivar «{{ ev.name|escapejs }}» en modo histórico de solo lectura? No se borrarán datos, pero ya no se podrá editar.');">
+                        {% csrf_token %}
+                        <input type="hidden" name="action" value="archive">
+                        <input type="hidden" name="event_id" value="{{ ev.pk }}">
+                        <button type="submit" class="btn btn-secondary">Archivar (Solo lectura)</button>
+                    </form>
+                    {% endif %}
+                </div>
+
+                {% if not ev.is_archived %}
+                <details class="event-edit-details">
+                    <summary>Editar fecha, lugar o precio del pase</summary>
+                    <form method="POST" action="{% url 'manage_events' %}" class="event-edit-form">
+                        {% csrf_token %}
+                        <input type="hidden" name="action" value="update">
+                        <input type="hidden" name="event_id" value="{{ ev.pk }}">
+
+                        <label for="ev-name-{{ ev.pk }}">Nombre del Evento</label>
+                        <input type="text" id="ev-name-{{ ev.pk }}" name="name" value="{{ ev.name }}" required maxlength="255">
+
+                        <label for="ev-date-{{ ev.pk }}">Fecha y Hora</label>
+                        <input type="text" id="ev-date-{{ ev.pk }}" name="date_label" value="{{ ev.date_label }}" maxlength="255" placeholder="Ej. 15 de diciembre, 9:00 h">
+
+                        <label for="ev-price-{{ ev.pk }}">Precio del Pase ($ MXN)</label>
+                        <input type="number" id="ev-price-{{ ev.pk }}" name="pass_price" value="{{ ev.pass_price|floatformat:2 }}" min="0" step="0.01" required>
+
+                        <label for="ev-loc-{{ ev.pk }}">Lugar / Salón</label>
+                        <input type="text" id="ev-loc-{{ ev.pk }}" name="location_name" value="{{ ev.location_name }}" maxlength="255">
+
+                        <label for="ev-addr-{{ ev.pk }}">Dirección</label>
+                        <textarea id="ev-addr-{{ ev.pk }}" name="location_address" rows="2">{{ ev.location_address }}</textarea>
+
+                        <label for="ev-map-{{ ev.pk }}">Enlace de Google Maps</label>
+                        <input type="url" id="ev-map-{{ ev.pk }}" name="location_map_url" value="{{ ev.location_map_url }}" maxlength="500">
+
+                        <button type="submit" class="btn btn-success" style="width: 100%; min-height: 44px;">Guardar cambios del evento</button>
+                    </form>
+                </details>
+                {% endif %}
+            </div>
+            {% endfor %}
+        </div>
+    </div>
+</div>
+{% endblock %}

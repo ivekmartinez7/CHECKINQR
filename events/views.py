@@ -5,6 +5,7 @@ import hashlib
 import socket
 import logging
 import json
+import math
 import re
 from functools import wraps
 from decimal import Decimal
@@ -33,14 +34,80 @@ from django.urls import reverse
 from uuid import UUID
 from zipfile import BadZipFile
 from .access import login_attempt_allowed, mobile_json
+from .context_processors import get_selected_event
 from .tickets import public_ticket_url, whatsapp_ticket_link
-from .models import Guest, GuestRole, ChatMessage, SatisfactionQuestion, SatisfactionResponse
+from .models import (
+    DEFAULT_TORRE_HALCON_ADDRESS,
+    DEFAULT_TORRE_HALCON_MAP_URL,
+    DEFAULT_TORRE_HALCON_NAME,
+    ChatMessage,
+    Event,
+    Guest,
+    GuestRole,
+    SatisfactionQuestion,
+    SatisfactionResponse,
+)
 
 logger = logging.getLogger(__name__)
 
 QR_WINDOW_SECONDS = 15
 MAX_PASSES = 50
+FACE_DESCRIPTOR_LENGTH = 128
+FACE_AUTO_ACCEPT_CONFIDENCE = 90
+FACE_MANUAL_CONFIRM_CONFIDENCE = 75
+FACE_AMBIGUITY_MARGIN = 0.04
 
+
+def parse_face_descriptor(raw_value):
+    if raw_value is None or raw_value == '':
+        return None
+    data = raw_value
+    if isinstance(raw_value, str):
+        try:
+            data = json.loads(raw_value)
+        except json.JSONDecodeError as error:
+            raise ValidationError('El perfil facial no es válido. Intenta capturar el rostro nuevamente.') from error
+    if not isinstance(data, list) or len(data) != FACE_DESCRIPTOR_LENGTH:
+        raise ValidationError('El perfil facial no es válido. Intenta capturar el rostro nuevamente.')
+    vector = []
+    for item in data:
+        if isinstance(item, bool) or not isinstance(item, (int, float)):
+            raise ValidationError('El perfil facial contiene datos inválidos.')
+        value = float(item)
+        if not math.isfinite(value) or abs(value) > 10.0:
+            raise ValidationError('El perfil facial contiene valores fuera de rango.')
+        vector.append(round(value, 6))
+    return vector
+
+
+def face_distance(vec_a, vec_b):
+    return math.sqrt(sum((a - b) ** 2 for a, b in zip(vec_a, vec_b)))
+
+
+def face_confidence_percent(distance):
+    return max(0, min(100, round((1.0 - (distance ** 2) / 0.85) * 100)))
+
+
+def find_best_face_match(descriptor, event=None):
+    best_guest = None
+    best_distance = None
+    second_distance = None
+    enrolled_count = 0
+    queryset = Guest.objects.select_related('role', 'parent', 'event').filter(face_descriptor__isnull=False)
+    if event is not None:
+        queryset = queryset.filter(event=event)
+    for guest in queryset:
+        if not guest.has_face_profile:
+            continue
+        enrolled_count += 1
+        distance = face_distance(descriptor, guest.face_descriptor)
+        if best_distance is None or distance < best_distance:
+            second_distance = best_distance
+            best_distance = distance
+            best_guest = guest
+        elif second_distance is None or distance < second_distance:
+            second_distance = distance
+    return best_guest, best_distance, second_distance, enrolled_count
 
 
 def normalize_money(value):
@@ -152,7 +219,8 @@ def create_companions_for_holder(holder, request_post, payment_shares=None):
         role = get_role(request_post.get(prefix + 'role')) or holder.role
         submitted_amount = request_post.get(prefix + 'amount_paid')
         default_amount = payment_shares[index] if payment_shares and index < len(payment_shares) else Decimal('0.00')
-        companion = existing[index - 1] if index <= len(existing) else Guest(parent=holder, guest_type='companion')
+        companion = existing[index - 1] if index <= len(existing) else Guest(parent=holder, guest_type='companion', event=holder.event)
+        companion.event_id = holder.event_id
         companion.name = name
         companion.email = holder.email
         companion.phone = holder.phone
@@ -181,13 +249,16 @@ def make_qr_png(data, box_size=8, border=4):
     return buffer.getvalue()
 
 
-def event_location_context():
+def event_location_context(event=None):
+    target_event = event or Event.get_active()
     return {
-        'event_name': settings.EVENT_NAME,
-        'event_date_label': settings.EVENT_DATE_LABEL,
-        'event_location_name': settings.EVENT_LOCATION_NAME,
-        'event_location_address': settings.EVENT_LOCATION_ADDRESS,
-        'event_location_map_url': settings.EVENT_LOCATION_MAP_URL,
+        'ticket_event_id': target_event.pk,
+        'event_name': target_event.name or settings.EVENT_NAME,
+        'event_date_label': target_event.date_label,
+        'event_location_name': target_event.location_name,
+        'event_location_address': target_event.location_address,
+        'event_location_map_url': target_event.effective_map_url(),
+        'event_pass_price': target_event.pass_price,
     }
 
 
@@ -195,18 +266,19 @@ def send_guest_email(guest):
     if not guest.email or not settings.EMAIL_HOST_USER:
         return False
     try:
-        ticket_url = public_ticket_url(get_group_holder(guest))
-
+        holder = get_group_holder(guest)
+        ticket_url = public_ticket_url(holder)
         ticket_qr_png = make_qr_png(ticket_url)
-        
+        event_ctx = event_location_context(holder.event)
+
         # Create Email
         subject = f"Confirmación de Registro - {guest.name}"
         html_content = render_to_string('events/email_template.html', {
             'guest': guest,
             'ticket_url': ticket_url,
-            **event_location_context(),
+            **event_ctx,
         })
-        
+
         msg = EmailMultiAlternatives(
             subject,
             f"Tu registro ha sido confirmado. Abre tu boleto dinámico aquí: {ticket_url}",
@@ -214,17 +286,18 @@ def send_guest_email(guest):
             [guest.email]
         )
         msg.attach_alternative(html_content, "text/html")
-        
+
         # Attach QR as inline image
         image = MIMEImage(ticket_qr_png)
         image.add_header('Content-ID', '<qrcode>')
         msg.attach(image)
 
-        if settings.EVENT_LOCATION_MAP_URL:
-            location_image = MIMEImage(make_qr_png(settings.EVENT_LOCATION_MAP_URL))
+        map_url = event_ctx.get('event_location_map_url')
+        if map_url:
+            location_image = MIMEImage(make_qr_png(map_url))
             location_image.add_header('Content-ID', '<locationqrcode>')
             msg.attach(location_image)
-        
+
         msg.send(fail_silently=False)
         logger.info("Correo de boleto enviado para guest_id=%s", guest.id)
         return True
@@ -237,8 +310,11 @@ def send_guest_email(guest):
 def resend_email(request, pk):
     if not request.user.is_superuser:
         return redirect('scanner')
-    
-    guest = get_object_or_404(Guest, pk=pk)
+
+    guest = get_object_or_404(Guest.objects.select_related('event'), pk=pk)
+    if guest.event.is_archived:
+        messages.error(request, "Este evento es histórico (solo lectura) y no permite reenviar correos.")
+        return redirect('dashboard')
     if guest.email:
         if send_guest_email(guest):
             messages.success(request, f"Correo reenviado exitosamente a {guest.email} ({guest.name}).")
@@ -246,15 +322,19 @@ def resend_email(request, pk):
             messages.error(request, f"No se pudo enviar el correo a {guest.email}. Revisa los logs del servidor para ver el error SMTP.")
     else:
         messages.error(request, f"{guest.name} no tiene un correo electrónico registrado.")
-    
+
     return redirect('dashboard')
 
 @checkin_staff_required
 @never_cache
 def dashboard(request):
+    current_event = get_selected_event(request)
     if request.method == 'POST':
         if not request.user.is_superuser:
             messages.error(request, "No tienes permisos para agregar invitados.")
+            return redirect('dashboard')
+        if current_event.is_archived:
+            messages.error(request, f"El evento '{current_event.name}' está en modo histórico (solo lectura). Cambia a un evento activo para registrar invitados.")
             return redirect('dashboard')
         name = request.POST.get('name')
         email = request.POST.get('email')
@@ -266,9 +346,11 @@ def dashboard(request):
         try:
             passes_count = validated_passes(passes)
             payment_shares = split_group_payment(request.POST.get('group_amount_paid') or request.POST.get('amount_paid'), passes_count)
+            face_descriptor = parse_face_descriptor(request.POST.get('face_descriptor'))
             with transaction.atomic():
                 role_obj = get_role(role_name)
                 guest = Guest(
+                    event=current_event,
                     name=(name or '').strip(),
                     email=email,
                     phone=phone,
@@ -277,6 +359,7 @@ def dashboard(request):
                     school=school,
                     gender=gender,
                     amount_paid=payment_shares[0],
+                    face_descriptor=face_descriptor,
                 )
                 save_guest_record(guest)
                 create_companions_for_holder(guest, request.POST, payment_shares)
@@ -288,12 +371,12 @@ def dashboard(request):
                     messages.warning(request, f"Invitado {guest.name} guardado. Usa WhatsApp o reintenta el correo.")
             else:
                 messages.success(request, f"Invitado {guest.name} agregado correctamente (sin correo).")
-            
+
             return redirect('dashboard')
         except ValidationError as error:
             messages.error(request, ' '.join(error.messages))
 
-    guests = Guest.objects.select_related('role', 'parent').annotate(
+    guests = Guest.objects.filter(event=current_event).select_related('role', 'parent', 'event').annotate(
         companion_count=Count('companions')
     ).order_by('-created_at')
     total = guests.count()
@@ -302,7 +385,7 @@ def dashboard(request):
     holders_count = guests.filter(parent__isnull=True).count()
     companions_count = guests.filter(parent__isnull=False).count()
     roles = GuestRole.objects.all().order_by('name')
-    
+
     # Calculate role statistics
     roles_stats = []
     for r in roles:
@@ -314,8 +397,9 @@ def dashboard(request):
             'checked': r_checked,
             'percentage': int((r_checked / r_total * 100) if r_total > 0 else 0)
         })
-    
+
     context = {
+        'current_event': current_event,
         'guests': guests,
         'total': total,
         'checked_in': checked_in,
@@ -336,14 +420,23 @@ def dashboard(request):
 def edit_guest(request, pk):
     if not request.user.is_superuser:
         return redirect('scanner')
-    guest = get_object_or_404(Guest, pk=pk)
+    guest = get_object_or_404(Guest.objects.select_related('event'), pk=pk)
+    if guest.event.is_archived:
+        messages.error(request, f"El invitado pertenece al evento histórico '{guest.event.name}' (solo lectura) y no se puede editar.")
+        return redirect('dashboard')
     roles = GuestRole.objects.all().order_by('name')
-    
+
     if request.method == 'POST':
         old_email = guest.email
         try:
+            clear_face = request.POST.get('clear_face_descriptor') == '1'
+            raw_face_descriptor = request.POST.get('face_descriptor')
+            parsed_face_descriptor = parse_face_descriptor(raw_face_descriptor) if raw_face_descriptor else None
             with transaction.atomic():
-                guest = get_object_or_404(Guest.objects.select_for_update(), pk=pk)
+                guest = get_object_or_404(Guest.objects.select_for_update().select_related('event'), pk=pk)
+                if guest.event.is_archived:
+                    messages.error(request, "No se puede editar un invitado de un evento histórico.")
+                    return redirect('dashboard')
                 guest.name = (request.POST.get('name') or '').strip()
                 guest.email = request.POST.get('email')
                 guest.phone = request.POST.get('phone')
@@ -355,6 +448,10 @@ def edit_guest(request, pk):
                 guest.amount_paid = payment_shares[0]
                 guest.role = get_role(request.POST.get('role'))
                 guest.school = request.POST.get('school')
+                if clear_face:
+                    guest.face_descriptor = None
+                elif parsed_face_descriptor is not None:
+                    guest.face_descriptor = parsed_face_descriptor
                 save_guest_record(guest)
                 if guest.parent_id is None:
                     create_companions_for_holder(guest, request.POST, payment_shares)
@@ -382,7 +479,10 @@ def edit_guest(request, pk):
 def delete_guest(request, pk):
     if not request.user.is_superuser:
         return redirect('scanner')
-    guest = get_object_or_404(Guest, pk=pk)
+    guest = get_object_or_404(Guest.objects.select_related('event'), pk=pk)
+    if guest.event.is_archived:
+        messages.error(request, f"El evento '{guest.event.name}' está en modo histórico (solo lectura). No se pueden eliminar registros.")
+        return redirect('dashboard')
     guest.delete()
     return redirect('dashboard')
 
@@ -392,7 +492,10 @@ def delete_guest(request, pk):
 def reset_checkin(request, pk):
     if not request.user.is_superuser:
         return redirect('scanner')
-    guest = get_object_or_404(Guest, pk=pk)
+    guest = get_object_or_404(Guest.objects.select_related('event'), pk=pk)
+    if guest.event.is_archived:
+        messages.error(request, f"El evento '{guest.event.name}' está en modo histórico (solo lectura).")
+        return redirect('dashboard')
     guest.is_checked_in = False
     guest.checked_in_at = None
     guest.save(update_fields=['is_checked_in', 'checked_in_at'])
@@ -405,12 +508,16 @@ def manual_check_in(request, pk):
     if request.method != 'POST':
         return redirect('dashboard')
 
-    guest = get_object_or_404(Guest.objects.select_related('role', 'parent'), pk=pk)
+    guest = get_object_or_404(Guest.objects.select_related('role', 'parent', 'event'), pk=pk)
     password = request.POST.get('staff_password') or ''
     next_url = request.POST.get('next') or 'dashboard'
     if not url_has_allowed_host_and_scheme(next_url, allowed_hosts={request.get_host()},
                                            require_https=request.is_secure()):
         next_url = 'dashboard'
+
+    if guest.event.is_archived:
+        messages.error(request, f"El evento '{guest.event.name}' está en modo histórico (solo lectura). No se puede registrar asistencia.")
+        return redirect(next_url)
 
     confirmed_user = authenticate(request, username=request.user.username, password=password)
     if confirmed_user is None:
@@ -456,22 +563,25 @@ def qr_code_image(request, uuid):
 
 @require_safe
 def location_qr_image(request):
-    if not settings.EVENT_LOCATION_MAP_URL:
+    event_id = request.GET.get('event')
+    event = Event.objects.filter(pk=event_id).first() if event_id and event_id.isdigit() else Event.get_active()
+    map_url = event.effective_map_url() if event else settings.EVENT_LOCATION_MAP_URL
+    if not map_url:
         return HttpResponse(status=404)
-    return HttpResponse(make_qr_png(settings.EVENT_LOCATION_MAP_URL), content_type='image/png')
+    return HttpResponse(make_qr_png(map_url), content_type='image/png')
 
 
 @never_cache
 @require_safe
 def guest_ticket(request, uuid):
-    guest = get_object_or_404(Guest.objects.select_related('parent', 'role'), uuid=uuid)
+    guest = get_object_or_404(Guest.objects.select_related('parent', 'role', 'event'), uuid=uuid)
     holder = get_group_holder(guest)
     group_members = get_group_members(holder)
     response = render(request, 'events/ticket.html', {
         'ticket_holder': holder,
         'group_members': group_members,
         'group_size': len(group_members),
-        **event_location_context(),
+        **event_location_context(holder.event),
     })
     response['X-Robots-Tag'] = 'noindex, noarchive'
     return response
@@ -481,7 +591,7 @@ def guest_ticket(request, uuid):
 @never_cache
 @require_http_methods(['GET', 'POST'])
 def group_check_in(request, uuid, token):
-    holder = get_object_or_404(Guest.objects.select_related('role'), uuid=uuid, parent__isnull=True)
+    holder = get_object_or_404(Guest.objects.select_related('role', 'event'), uuid=uuid, parent__isnull=True)
     is_valid = (valid_confirmation_token(request, uuid) if request.method == 'POST'
                 else valid_dynamic_token(uuid, token))
     if not is_valid:
@@ -490,11 +600,17 @@ def group_check_in(request, uuid, token):
             'message': 'Código QR de grupo expirado o inválido.',
         })
 
+    if holder.event.is_archived:
+        return render(request, 'events/group_checkin.html', {
+            'success': False,
+            'message': f"Este boleto pertenece al evento histórico '{holder.event.name}' (solo lectura).",
+        })
+
     if request.method == 'POST':
         guest_id = request.POST.get('guest_id', '')
         if not guest_id.isascii() or not guest_id.isdecimal() or len(guest_id) > 18:
             return HttpResponse('Selecciona un pase válido.', status=400)
-        member = get_object_or_404(Guest, pk=guest_id)
+        member = get_object_or_404(Guest.objects.select_related('event'), pk=guest_id)
         if member.pk == holder.pk or member.parent_id == holder.pk:
             already_checked = mark_guest_checked_in(member)
             if not already_checked:
@@ -515,17 +631,19 @@ def group_check_in(request, uuid, token):
         'group_size': len(members),
         'token': token,
         'confirmation_token': confirmation_token(request, uuid),
-        **event_location_context(),
+        **event_location_context(holder.event),
     })
 
 @checkin_staff_required
 @never_cache
 def scanner(request):
+    current_event = get_selected_event(request)
     query = (request.GET.get('q') or '').strip()
     manual_results = []
     if query:
         manual_results = (
-            Guest.objects.select_related('role', 'parent')
+            Guest.objects.filter(event=current_event)
+            .select_related('role', 'parent', 'event')
             .filter(
                 Q(name__icontains=query)
                 | Q(phone__icontains=query)
@@ -535,9 +653,12 @@ def scanner(request):
             )
             .order_by('is_checked_in', 'name')[:12]
         )
+    face_enrolled_count = Guest.objects.filter(event=current_event, face_descriptor__isnull=False).count()
     return render(request, 'events/scanner.html', {
+        'current_event': current_event,
         'manual_query': query,
         'manual_results': manual_results,
+        'face_enrolled_count': face_enrolled_count,
         'chat_audio_enabled': settings.CHAT_AUDIO_ENABLED,
     })
 
@@ -548,11 +669,16 @@ def api_check_in(request):
         uuid_val = request.POST.get('uuid')
         if not uuid_val:
             return JsonResponse({'success': False, 'message': 'No UUID provided'}, status=400)
-            
+
         try:
-            guest = Guest.objects.get(uuid=uuid_val)
+            guest = Guest.objects.select_related('role', 'event').get(uuid=uuid_val)
+            if guest.event.is_archived:
+                return JsonResponse({
+                    'success': False,
+                    'message': f"Este boleto pertenece al evento histórico '{guest.event.name}' (solo lectura).",
+                }, status=403)
             already_checked = mark_guest_checked_in(guest)
-                
+
             return JsonResponse({
                 'success': True,
                 'already_checked': already_checked,
@@ -567,8 +693,149 @@ def api_check_in(request):
             })
         except (Guest.DoesNotExist, ValidationError):
             return JsonResponse({'success': False, 'message': 'Código QR no válido. Invitado no encontrado.'}, status=404)
-            
+
     return JsonResponse({'success': False, 'message': 'Method not allowed'}, status=405)
+
+
+@checkin_staff_required
+@require_POST
+@never_cache
+def api_check_in_face(request):
+    current_event = get_selected_event(request)
+    if current_event.is_archived:
+        return JsonResponse({
+            'success': False,
+            'decision': 'archived',
+            'message': f"Estás viendo el evento histórico '{current_event.name}' (solo lectura). Cambia al evento activo para registrar entradas.",
+        }, status=403)
+
+    try:
+        payload = json.loads(request.body.decode('utf-8') or '{}')
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return JsonResponse({'success': False, 'message': 'Solicitud facial inválida.'}, status=400)
+
+    if not isinstance(payload, dict):
+        return JsonResponse({'success': False, 'message': 'Solicitud facial inválida.'}, status=400)
+
+    try:
+        descriptor = parse_face_descriptor(payload.get('descriptor'))
+    except ValidationError as error:
+        return JsonResponse({'success': False, 'message': ' '.join(error.messages)}, status=400)
+
+    if descriptor is None:
+        return JsonResponse({'success': False, 'message': 'No se recibió ningún perfil facial.'}, status=400)
+
+    action = payload.get('action') or 'identify'
+    if action == 'checkin':
+        guest_id = payload.get('guest_id')
+        if not isinstance(guest_id, int) or guest_id <= 0:
+            return JsonResponse({'success': False, 'message': 'Invitado inválido para check-in facial.'}, status=400)
+        guest = Guest.objects.select_related('role', 'parent', 'event').filter(pk=guest_id, event=current_event).first()
+        if guest is None or not guest.has_face_profile:
+            return JsonResponse({'success': False, 'message': 'Este invitado no tiene rostro registrado en el evento actual.'}, status=404)
+        distance = face_distance(descriptor, guest.face_descriptor)
+        confidence = face_confidence_percent(distance)
+        if confidence < FACE_MANUAL_CONFIRM_CONFIDENCE:
+            return JsonResponse({
+                'success': False,
+                'decision': 'retry',
+                'confidence': confidence,
+                'message': f'Coincidencia insuficiente ({confidence}%). Se requiere al menos {FACE_MANUAL_CONFIRM_CONFIDENCE}%. Vuelve a sacar la imagen.',
+            }, status=403)
+        already_checked = mark_guest_checked_in(guest)
+        return JsonResponse({
+            'success': True,
+            'decision': 'checked_in',
+            'already_checked': already_checked,
+            'confidence': confidence,
+            'message': (
+                f'El invitado ya ha ingresado previamente ({confidence}% coincidencia).'
+                if already_checked
+                else f'Check-in facial autorizado ({confidence}% coincidencia).'
+            ),
+            'guest': {
+                'id': guest.pk,
+                'name': guest.name,
+                'role': guest.role.name if guest.role else 'Sin Rol',
+                'raffle_number': guest.raffle_number,
+                'school': guest.school or '',
+                'guest_type': guest.get_guest_type_display(),
+                'is_checked_in': True,
+            },
+        })
+
+    matched_guest, distance, second_distance, enrolled_count = find_best_face_match(descriptor, event=current_event)
+    if enrolled_count == 0:
+        return JsonResponse({
+            'success': False,
+            'decision': 'empty',
+            'message': f"Aún no hay invitados con rostro registrado en '{current_event.name}'. Captura su rostro al agregar o editar un invitado.",
+        }, status=404)
+
+    confidence = face_confidence_percent(distance) if distance is not None else 0
+    if matched_guest is None or confidence < FACE_MANUAL_CONFIRM_CONFIDENCE:
+        return JsonResponse({
+            'success': False,
+            'decision': 'retry',
+            'confidence': confidence,
+            'message': (
+                f'Coincidencia insuficiente ({confidence}%). Se requiere mínimo {FACE_MANUAL_CONFIRM_CONFIDENCE}%. '
+                'Vuelve a sacar la imagen con buena luz y mirando al frente.'
+            ),
+        }, status=404)
+
+    guest_payload = {
+        'id': matched_guest.pk,
+        'name': matched_guest.name,
+        'role': matched_guest.role.name if matched_guest.role else 'Sin Rol',
+        'raffle_number': matched_guest.raffle_number,
+        'school': matched_guest.school or '',
+        'guest_type': matched_guest.get_guest_type_display(),
+        'is_checked_in': matched_guest.is_checked_in,
+    }
+
+    is_ambiguous = (
+        second_distance is not None
+        and (second_distance - distance) < FACE_AMBIGUITY_MARGIN
+    )
+
+    if confidence >= FACE_AUTO_ACCEPT_CONFIDENCE and not is_ambiguous:
+        already_checked = mark_guest_checked_in(matched_guest)
+        guest_payload['is_checked_in'] = True
+        return JsonResponse({
+            'success': True,
+            'matched': True,
+            'decision': 'auto_checked_in',
+            'already_checked': already_checked,
+            'confidence': confidence,
+            'distance': round(distance, 4),
+            'message': (
+                f'El invitado ya ha ingresado previamente ({confidence}% coincidencia).'
+                if already_checked
+                else f'Check-in facial automático exitoso ({confidence}% coincidencia).'
+            ),
+            'guest': guest_payload,
+        })
+
+    auth_reason = (
+        f'Coincidencia {confidence}% cercana a otro invitado. Revisa y autoriza el check-in.'
+        if is_ambiguous
+        else f'Coincidencia media ({confidence}%). Verifica visualmente y autoriza el check-in.'
+    )
+    return JsonResponse({
+        'success': True,
+        'matched': True,
+        'decision': 'require_authorization',
+        'already_checked': matched_guest.is_checked_in,
+        'confidence': confidence,
+        'distance': round(distance, 4),
+        'message': (
+            f'El invitado ya ha ingresado previamente ({confidence}% coincidencia).'
+            if matched_guest.is_checked_in
+            else auth_reason
+        ),
+        'guest': guest_payload,
+    })
 
 @checkin_staff_required
 @never_cache
@@ -576,15 +843,20 @@ def api_check_in_dynamic(request, uuid, token):
     # Verify token on the current window (+/- 1 time window of 10s)
     is_valid = (valid_dynamic_token(uuid, token) or
                 (request.method == 'POST' and valid_confirmation_token(request, uuid)))
-            
+
     if not is_valid:
         if request.headers.get('x-requested-with') == 'XMLHttpRequest' or request.method == 'POST':
             return JsonResponse({'success': False, 'message': 'Código QR expirado o inválido.'}, status=400)
         return render(request, 'events/scan_result.html', {'success': False, 'message': 'Código QR expirado o inválido.'})
-        
+
     try:
-        guest = Guest.objects.get(uuid=uuid)
-        
+        guest = Guest.objects.select_related('role', 'event').get(uuid=uuid)
+        if guest.event.is_archived:
+            archived_msg = f"Este boleto pertenece al evento histórico '{guest.event.name}' (solo lectura)."
+            if request.headers.get('x-requested-with') == 'XMLHttpRequest' or request.method == 'POST':
+                return JsonResponse({'success': False, 'message': archived_msg}, status=403)
+            return render(request, 'events/scan_result.html', {'success': False, 'message': archived_msg})
+
         if request.method == 'GET':
             return render(request, 'events/scan_result.html', {
                 'success': True,
@@ -748,12 +1020,222 @@ def delete_role(request, pk):
     return redirect('manage_roles')
 
 @checkin_staff_required
+@require_POST
+def switch_event(request):
+    event_id = request.POST.get('event_id', '').strip()
+    next_url = request.POST.get('next') or 'dashboard'
+    if not url_has_allowed_host_and_scheme(next_url, allowed_hosts={request.get_host()},
+                                           require_https=request.is_secure()):
+        next_url = 'dashboard'
+    if event_id.isdigit():
+        event = Event.objects.filter(pk=int(event_id)).first()
+        if event is not None:
+            request.session['selected_event_id'] = event.pk
+    return redirect(next_url)
+
+
+@login_required
+def manage_events(request):
+    if not request.user.is_superuser:
+        return redirect('scanner')
+
+    if request.method == 'POST':
+        action = request.POST.get('action', '')
+        if action == 'create':
+            name = (request.POST.get('name') or '').strip()
+            date_label = (request.POST.get('date_label') or '').strip()
+            location_name = (request.POST.get('location_name') or '').strip()
+            location_address = (request.POST.get('location_address') or '').strip()
+            location_map_url = (request.POST.get('location_map_url') or '').strip()
+            pass_price = normalize_money(request.POST.get('pass_price') or '350.00')
+            set_active = request.POST.get('set_active') == '1'
+
+            if not name or len(name) > 255:
+                messages.error(request, "Ingresa un nombre válido para el evento.")
+                return redirect('manage_events')
+            if location_map_url and not location_map_url.startswith(('http://', 'https://')):
+                messages.error(request, "El enlace de mapa debe empezar con https:// o http://.")
+                return redirect('manage_events')
+            if pass_price < Decimal('0.00'):
+                messages.error(request, "El precio del pase no puede ser negativo.")
+                return redirect('manage_events')
+            if Event.objects.filter(name__iexact=name).exists():
+                messages.error(request, f"Ya existe un evento llamado '{name}'.")
+                return redirect('manage_events')
+
+            with transaction.atomic():
+                if set_active:
+                    Event.objects.update(is_active=False)
+                new_event = Event.objects.create(
+                    name=name,
+                    date_label=date_label,
+                    location_name=location_name,
+                    location_address=location_address,
+                    location_map_url=location_map_url,
+                    pass_price=pass_price,
+                    is_active=set_active,
+                    is_archived=False,
+                )
+            if set_active:
+                request.session['selected_event_id'] = new_event.pk
+            messages.success(request, f"Evento '{new_event.name}' creado con datos limpios.")
+            return redirect('manage_events')
+
+        if action == 'update':
+            event = get_object_or_404(Event, pk=request.POST.get('event_id'))
+            if event.is_archived:
+                messages.error(request, f"El evento '{event.name}' está en modo histórico (solo lectura) y no puede modificarse.")
+                return redirect('manage_events')
+            name = (request.POST.get('name') or '').strip()
+            date_label = (request.POST.get('date_label') or '').strip()
+            location_name = (request.POST.get('location_name') or '').strip()
+            location_address = (request.POST.get('location_address') or '').strip()
+            location_map_url = (request.POST.get('location_map_url') or '').strip()
+            pass_price = normalize_money(request.POST.get('pass_price') or event.pass_price)
+            if not name or len(name) > 255:
+                messages.error(request, "El nombre del evento es obligatorio.")
+                return redirect('manage_events')
+            if location_map_url and not location_map_url.startswith(('http://', 'https://')):
+                messages.error(request, "El enlace de mapa debe empezar con https:// o http://.")
+                return redirect('manage_events')
+            if Event.objects.exclude(pk=event.pk).filter(name__iexact=name).exists():
+                messages.error(request, f"Ya existe otro evento llamado '{name}'.")
+                return redirect('manage_events')
+            event.name = name
+            event.date_label = date_label
+            event.location_name = location_name
+            event.location_address = location_address
+            event.location_map_url = location_map_url
+            event.pass_price = max(pass_price, Decimal('0.00'))
+            event.save()
+            messages.success(request, f"Datos de '{event.name}' actualizados.")
+            return redirect('manage_events')
+
+        if action == 'set_active':
+            event = get_object_or_404(Event, pk=request.POST.get('event_id'))
+            if event.is_archived:
+                messages.error(request, f"'{event.name}' es un evento histórico protegido. Usa 'Ver panel' para consultarlo en solo lectura.")
+                return redirect('manage_events')
+            with transaction.atomic():
+                Event.objects.update(is_active=False)
+                event.is_active = True
+                event.save(update_fields=['is_active'])
+            request.session['selected_event_id'] = event.pk
+            messages.success(request, f"'{event.name}' es ahora el evento activo actual.")
+            return redirect('manage_events')
+
+        if action == 'archive':
+            event = get_object_or_404(Event, pk=request.POST.get('event_id'))
+            if event.is_archived:
+                return redirect('manage_events')
+            other_open = Event.objects.filter(is_archived=False).exclude(pk=event.pk).order_by('-id').first()
+            if other_open is None:
+                messages.error(request, "Crea primero otro evento activo antes de archivar el único evento abierto.")
+                return redirect('manage_events')
+            with transaction.atomic():
+                was_active = event.is_active
+                event.is_archived = True
+                event.is_active = False
+                event.save(update_fields=['is_archived', 'is_active'])
+                if was_active:
+                    other_open.is_active = True
+                    other_open.save(update_fields=['is_active'])
+                    request.session['selected_event_id'] = other_open.pk
+            messages.success(request, f"'{event.name}' quedó resguardado en modo histórico (solo lectura).")
+            return redirect('manage_events')
+
+        return redirect('manage_events')
+
+    events_list = list(
+        Event.objects.annotate(
+            guest_count=Count('guests', distinct=True),
+            checked_in_count=Count('guests', filter=Q(guests__is_checked_in=True), distinct=True),
+            total_paid=Sum('guests__amount_paid'),
+        )
+    )
+    return render(request, 'events/manage_events.html', {
+        'events_list': events_list,
+        'default_location_name': DEFAULT_TORRE_HALCON_NAME,
+        'default_location_address': DEFAULT_TORRE_HALCON_ADDRESS,
+        'default_location_map_url': DEFAULT_TORRE_HALCON_MAP_URL,
+    })
+
+
+@login_required
+@require_GET
+@never_cache
+def export_event_backup_json(request, pk):
+    if not request.user.is_superuser:
+        return redirect('scanner')
+    event = get_object_or_404(Event, pk=pk)
+    guests = list(
+        Guest.objects.filter(event=event)
+        .select_related('role', 'parent')
+        .prefetch_related('survey_responses__question')
+        .order_by('id')
+    )
+    payload = {
+        'exported_at': timezone.now().isoformat(),
+        'event': {
+            'id': event.pk,
+            'name': event.name,
+            'date_label': event.date_label,
+            'location_name': event.location_name,
+            'location_address': event.location_address,
+            'location_map_url': event.location_map_url,
+            'pass_price': float(event.pass_price),
+            'is_active': event.is_active,
+            'is_archived': event.is_archived,
+            'created_at': event.created_at.isoformat(),
+        },
+        'guests_count': len(guests),
+        'guests': [
+            {
+                'id': g.pk,
+                'uuid': str(g.uuid),
+                'parent_uuid': str(g.parent.uuid) if g.parent_id else None,
+                'guest_type': g.guest_type,
+                'name': g.name,
+                'email': g.email or '',
+                'phone': g.phone or '',
+                'passes': g.passes,
+                'role': g.role.name if g.role_id else '',
+                'school': g.school or '',
+                'gender': g.gender or '',
+                'amount_paid': float(g.amount_paid),
+                'raffle_number': g.raffle_number,
+                'has_face_profile': g.has_face_profile,
+                'face_descriptor': g.face_descriptor,
+                'is_checked_in': g.is_checked_in,
+                'checked_in_at': g.checked_in_at.isoformat() if g.checked_in_at else None,
+                'created_at': g.created_at.isoformat(),
+                'survey_responses': [
+                    {
+                        'question': resp.question.text,
+                        'rating': resp.rating,
+                        'answer_text': resp.answer_text,
+                        'created_at': resp.created_at.isoformat(),
+                    }
+                    for resp in g.survey_responses.all()
+                ],
+            }
+            for g in guests
+        ],
+    }
+    safe_slug = re.sub(r'[^a-zA-Z0-9_-]+', '-', event.name).strip('-').lower()[:50] or f'evento-{event.pk}'
+    response = JsonResponse(payload, json_dumps_params={'indent': 2, 'ensure_ascii': False})
+    response['Content-Disposition'] = f'attachment; filename="respaldo-{safe_slug}.json"'
+    return response
+
+
+@checkin_staff_required
 def raffle_view(request):
     if not request.user.is_superuser:
         return redirect('scanner')
-        
+
+    current_event = get_selected_event(request)
     if request.headers.get('x-requested-with') == 'XMLHttpRequest':
-        candidates = Guest.objects.filter(is_checked_in=True).exclude(raffle_number__isnull=True)
+        candidates = Guest.objects.filter(event=current_event, is_checked_in=True).exclude(raffle_number__isnull=True)
         data = [{
             'id': c.id,
             'name': c.name,
@@ -761,9 +1243,9 @@ def raffle_view(request):
             'school': c.school or '',
             'raffle_number': c.raffle_number
         } for c in candidates]
-        return JsonResponse({'success': True, 'candidates': data})
-        
-    return render(request, 'events/raffle.html')
+        return JsonResponse({'success': True, 'event_name': current_event.name, 'candidates': data})
+
+    return render(request, 'events/raffle.html', {'current_event': current_event})
 
 import openpyxl
 from reportlab.lib import colors
@@ -775,41 +1257,44 @@ from reportlab.lib.styles import getSampleStyleSheet
 def export_excel(request):
     if not request.user.is_superuser:
         return redirect('scanner')
+    current_event = get_selected_event(request)
+    safe_slug = re.sub(r'[^a-zA-Z0-9_-]+', '-', current_event.name).strip('-').lower()[:40] or 'invitados'
     response = HttpResponse(content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
-    response['Content-Disposition'] = 'attachment; filename="invitados.xlsx"'
-    
+    response['Content-Disposition'] = f'attachment; filename="invitados-{safe_slug}.xlsx"'
+
     wb = openpyxl.Workbook()
     ws = wb.active
     ws.title = 'Invitados'
-    
+
     # Headers
-    headers = ['Tipo', 'Titular', 'Nombre', 'Correo', 'Teléfono', 'Género', 'Pase Individual', 'Grupo Titular', 'Rol', 'Escuela/Servicio', 'Monto Pagado', 'No. Rifa', 'Asistió', 'Fecha Ingreso', 'Fecha Registro']
+    headers = ['Evento', 'Tipo', 'Titular', 'Nombre', 'Correo', 'Teléfono', 'Género', 'Pase Individual', 'Grupo Titular', 'Rol', 'Escuela/Servicio', 'Monto Pagado', 'No. Rifa', 'Asistió', 'Fecha Ingreso', 'Fecha Registro']
     ws.append(headers)
-    
+
     # Data
-    guests = Guest.objects.select_related('parent', 'role').order_by('-created_at')
+    guests = Guest.objects.filter(event=current_event).select_related('parent', 'role').order_by('-created_at')
     for guest in guests:
         status = 'Sí' if guest.is_checked_in else 'No'
         checked_in_str = timezone.localtime(guest.checked_in_at).strftime('%Y-%m-%d %H:%M') if guest.checked_in_at else 'N/A'
         date_str = timezone.localtime(guest.created_at).strftime('%Y-%m-%d %H:%M')
         ws.append([
+            current_event.name,
             guest.get_guest_type_display(),
             guest.parent.name if guest.parent else '',
-            guest.name, 
-            guest.email or '', 
-            guest.phone or '', 
+            guest.name,
+            guest.email or '',
+            guest.phone or '',
             guest.get_gender_display() if guest.gender else '',
             1,
             guest.passes if guest.parent_id is None else '',
-            guest.role.name if guest.role else '', 
+            guest.role.name if guest.role else '',
             guest.school or '',
             float(guest.amount_paid),
-            guest.raffle_number, 
-            status, 
+            guest.raffle_number,
+            status,
             checked_in_str,
             date_str
         ])
-    
+
     for row in ws.iter_rows(min_row=2):
         for cell in row:
             if cell.data_type == 'f':
@@ -821,9 +1306,11 @@ def export_excel(request):
 def export_pdf(request):
     if not request.user.is_superuser:
         return redirect('scanner')
+    current_event = get_selected_event(request)
+    safe_slug = re.sub(r'[^a-zA-Z0-9_-]+', '-', current_event.name).strip('-').lower()[:40] or 'invitados'
     response = HttpResponse(content_type='application/pdf')
-    response['Content-Disposition'] = 'attachment; filename="invitados.pdf"'
-    
+    response['Content-Disposition'] = f'attachment; filename="invitados-{safe_slug}.pdf"'
+
     doc = SimpleDocTemplate(
         response,
         pagesize=landscape(letter),
@@ -833,16 +1320,16 @@ def export_pdf(request):
         bottomMargin=24,
     )
     elements = []
-    
+
     styles = getSampleStyleSheet()
     cell_style = styles['BodyText']
     cell_style.fontSize = 8
     cell_style.leading = 10
-    elements.append(Paragraph("Lista de Invitados", styles['Title']))
-    
+    elements.append(Paragraph(f"Lista de Invitados - {escape(current_event.name)}", styles['Title']))
+
     data = [['Tipo', 'Nombre', 'Servicio', 'Pase', 'Grupo', 'Rol', 'Monto', 'No. Rifa', 'Asistió']]
-    
-    guests = Guest.objects.all().order_by('name')
+
+    guests = Guest.objects.filter(event=current_event).select_related('role').order_by('name')
     for guest in guests:
         status = 'Sí' if guest.is_checked_in else 'No'
         data.append([
@@ -851,12 +1338,12 @@ def export_pdf(request):
             Paragraph(escape(guest.school or ''), cell_style),
             '1',
             str(guest.passes) if guest.parent_id is None and guest.passes > 1 else '',
-            guest.role.name if guest.role else 'Sin Rol', 
+            guest.role.name if guest.role else 'Sin Rol',
             f"${guest.amount_paid}",
-            str(guest.raffle_number), 
+            str(guest.raffle_number),
             status
         ])
-        
+
     t = Table(data, colWidths=[55, 155, 155, 35, 40, 80, 55, 50, 50])
     t.setStyle(TableStyle([
         ('BACKGROUND', (0,0), (-1,0), colors.HexColor('#6366f1')),
@@ -869,41 +1356,46 @@ def export_pdf(request):
         ('BACKGROUND', (0,1), (-1,-1), colors.beige),
         ('GRID', (0,0), (-1,-1), 1, colors.black)
     ]))
-    
+
     elements.append(t)
     doc.build(elements)
-    
+
     return response
 
 @checkin_staff_required
 def import_excel(request):
     if not request.user.is_superuser:
         return redirect('scanner')
-        
+
+    current_event = get_selected_event(request)
+    if current_event.is_archived and current_event.guests.exists():
+        messages.error(request, f"El evento '{current_event.name}' está en modo histórico (solo lectura) y ya tiene registros.")
+        return redirect('dashboard')
+
     if request.method == 'POST' and request.FILES.get('excel_file'):
         excel_file = request.FILES['excel_file']
         if not excel_file.name.lower().endswith('.xlsx') or excel_file.size > 4_000_000:
             messages.error(request, 'Selecciona un Excel .xlsx de hasta 4 MB.')
             return redirect('dashboard')
-            
+
         try:
             wb = openpyxl.load_workbook(excel_file, read_only=True, data_only=True)
             ws = wb.active
-            
+
             imported_count = 0
             email_count = 0
             skipped_count = 0
-            
+
             # Skip header row
             for row in ws.iter_rows(min_row=2, max_row=min(ws.max_row or 2001, 2001), max_col=8, values_only=True):
                 # Expected columns: Nombre, Correo, Teléfono, Pases, Rol, Escuela/Servicio, Género, Monto Pagado
                 if not row[0]: # Nombre is required
                     continue
-                    
+
                 name = str(row[0]).strip()
                 email = str(row[1]).strip() if row[1] else ''
                 phone = str(row[2]).strip() if row[2] else ''
-                
+
                 try:
                     passes = validated_passes(row[3])
                     role_name = str(row[4]).strip() if row[4] else 'Docente'
@@ -911,28 +1403,29 @@ def import_excel(request):
                     gender = str(row[6]).strip().upper()[:1] if row[6] else ''
                     payment_shares = split_group_payment(row[7], passes)
                     with transaction.atomic():
-                        guest = Guest(name=name, email=email, phone=phone, passes=passes,
+                        guest = Guest(event=current_event, name=name, email=email, phone=phone, passes=passes,
                                       role=get_role(role_name), school=school, gender=gender,
                                       amount_paid=payment_shares[0])
                         save_guest_record(guest)
                         create_companions_for_holder(guest, {}, payment_shares)
                     imported_count += 1
-                    if guest.email and send_guest_email(guest):
+                    if not current_event.is_archived and guest.email and send_guest_email(guest):
                         email_count += 1
                 except (ValidationError, IntegrityError):
                     skipped_count += 1
             wb.close()
-                    
+
             messages.success(request, f'¡Importación completada! Se registraron {imported_count} invitados y se enviaron {email_count} correos. Filas omitidas: {skipped_count}.')
-            
+
         except (OSError, ValueError, KeyError, openpyxl.utils.exceptions.InvalidFileException, BadZipFile):
             messages.error(request, 'No se pudo leer el archivo Excel.')
-            
+
     return redirect('dashboard')
 
 
-def build_executive_report_data(gender_filter=''):
-    guests = Guest.objects.select_related('role', 'parent').all()
+def build_executive_report_data(gender_filter='', event=None):
+    target_event = event or Event.get_active()
+    guests = Guest.objects.filter(event=target_event).select_related('role', 'parent')
     if gender_filter:
         guests = guests.filter(gender=gender_filter)
 
@@ -961,7 +1454,10 @@ def build_executive_report_data(gender_filter=''):
     )
     survey_rows = list(
         SatisfactionQuestion.objects.filter(is_active=True)
-        .annotate(avg_rating=Avg('responses__rating'), responses_count=Count('responses'))
+        .annotate(
+            avg_rating=Avg('responses__rating', filter=Q(responses__guest__event=target_event)),
+            responses_count=Count('responses', filter=Q(responses__guest__event=target_event)),
+        )
         .values('id', 'text', 'question_type', 'avg_rating', 'responses_count')
     )
     for rows in (role_rows, school_rows, gender_rows):
@@ -972,6 +1468,7 @@ def build_executive_report_data(gender_filter=''):
 
     attendance_rate = round((checked_in / total * 100), 1) if total else 0
     analysis = [
+        f"Evento: {target_event.name}.",
         f"Asistencia general: {attendance_rate}% ({checked_in} de {total} registros).",
         f"Corte de caja total: ${total_paid:.2f}; titulares ${holders_paid:.2f} e invitados ${companions_paid:.2f}.",
         f"Distribución: {holders_count} titulares y {companions_count} invitados/acompañantes.",
@@ -981,6 +1478,12 @@ def build_executive_report_data(gender_filter=''):
         analysis.append(f"Mayor participación por escuela/servicio: {top_school} con {school_rows[0]['total']} registros.")
 
     return {
+        'event': {
+            'id': target_event.pk,
+            'name': target_event.name,
+            'is_active': target_event.is_active,
+            'is_archived': target_event.is_archived,
+        },
         'filters': {'gender': gender_filter},
         'summary': {
             'total': total,
@@ -1006,8 +1509,9 @@ def build_executive_report_data(gender_filter=''):
 def executive_report(request):
     if not request.user.is_superuser:
         return redirect('scanner')
+    current_event = get_selected_event(request)
     gender_filter = request.GET.get('gender', '')
-    data = build_executive_report_data(gender_filter)
+    data = build_executive_report_data(gender_filter, event=current_event)
     return render(request, 'events/executive_report.html', data)
 
 
@@ -1016,8 +1520,9 @@ def executive_report(request):
 def executive_report_json(request):
     if not request.user.is_superuser:
         return redirect('scanner')
+    current_event = get_selected_event(request)
     gender_filter = request.GET.get('gender', '')
-    data = build_executive_report_data(gender_filter)
+    data = build_executive_report_data(gender_filter, event=current_event)
     return JsonResponse(data, json_dumps_params={'indent': 2})
 
 
@@ -1056,9 +1561,15 @@ def survey_crud(request):
 @never_cache
 @require_http_methods(['GET', 'POST'])
 def survey_view(request, uuid):
-    guest = get_object_or_404(Guest, uuid=uuid)
+    guest = get_object_or_404(Guest.objects.select_related('event'), uuid=uuid)
     questions = list(SatisfactionQuestion.objects.filter(is_active=True))
     if request.method == 'POST':
+        if guest.event.is_archived:
+            return render(request, 'events/survey.html', {
+                'guest': guest,
+                'questions': questions,
+                'survey_error': 'La encuesta de este evento histórico ya se encuentra cerrada.',
+            }, status=403)
         answers = []
         for question in questions:
             value = request.POST.get(f'question_{question.id}', '').strip()
@@ -1218,15 +1729,16 @@ def guest_to_mobile_dict(guest):
     }
 
 
-def mobile_summary_data():
-    guests = Guest.objects.select_related('role', 'parent').all()
+def mobile_summary_data(event=None):
+    active_event = event or Event.get_active()
+    guests = Guest.objects.filter(event=active_event).select_related('role', 'parent')
     total = guests.count()
     checked_in = guests.filter(is_checked_in=True).count()
     total_paid = guests.aggregate(total=Sum('amount_paid'))['total'] or Decimal('0.00')
     return {
-        'id': 1,
-        'name': 'CheckinParty',
-        'venue': 'Evento activo',
+        'id': active_event.pk,
+        'name': active_event.name,
+        'venue': active_event.location_name or 'Evento activo',
         'total_guests': total,
         'checked_in': checked_in,
         'pending': total - checked_in,
@@ -1236,11 +1748,12 @@ def mobile_summary_data():
     }
 
 
-def role_to_mobile_dict(role):
+def role_to_mobile_dict(role, event=None):
+    active_event = event or Event.get_active()
     return {
         'id': role.id,
         'name': role.name,
-        'guest_count': Guest.objects.filter(role=role).count(),
+        'guest_count': Guest.objects.filter(event=active_event, role=role).count(),
     }
 
 
@@ -1320,8 +1833,9 @@ def mobile_logout(request):
 @checkin_staff_required
 @never_cache
 def mobile_sync(request):
-    guests = Guest.objects.select_related('role', 'parent').all().order_by('name')
-    roles = [role_to_mobile_dict(role) for role in GuestRole.objects.order_by('name')]
+    active_event = Event.get_active()
+    guests = Guest.objects.filter(event=active_event).select_related('role', 'parent').order_by('name')
+    roles = [role_to_mobile_dict(role, event=active_event) for role in GuestRole.objects.order_by('name')]
     return JsonResponse({
         'success': True,
         'user': {
@@ -1330,7 +1844,7 @@ def mobile_sync(request):
             'is_superuser': request.user.is_superuser,
             'is_staff': request.user.is_staff,
         },
-        'summary': mobile_summary_data(),
+        'summary': mobile_summary_data(active_event),
         'roles': roles,
         'guests': [guest_to_mobile_dict(guest) for guest in guests],
     })
@@ -1352,9 +1866,12 @@ def mobile_check_in(request):
         if not valid_dynamic_token(guest_uuid, token):
             return JsonResponse({'success': False, 'message': 'Código QR expirado o inválido.'}, status=400)
     try:
-        guest = Guest.objects.select_related('role', 'parent').get(uuid=guest_uuid)
+        guest = Guest.objects.select_related('role', 'parent', 'event').get(uuid=guest_uuid)
     except Guest.DoesNotExist:
         return JsonResponse({'success': False, 'message': 'Invitado no encontrado.'}, status=404)
+
+    if guest.event.is_archived:
+        return JsonResponse({'success': False, 'message': f"Este boleto pertenece al evento histórico '{guest.event.name}' (solo lectura)."}, status=403)
 
     if token and '/group-checkin/' in raw_qr_code:
         holder = get_group_holder(guest)
@@ -1365,7 +1882,7 @@ def mobile_check_in(request):
             'message': 'QR de grupo detectado. Selecciona el pase que llegó.',
             'holder': guest_to_mobile_dict(holder),
             'members': [guest_to_mobile_dict(member) for member in members],
-            'summary': mobile_summary_data(),
+            'summary': mobile_summary_data(guest.event),
         })
 
     already_checked = mark_guest_checked_in(guest)
@@ -1374,7 +1891,7 @@ def mobile_check_in(request):
         'already_checked': already_checked,
         'message': 'El invitado ya había ingresado.' if already_checked else 'Check-in sincronizado.',
         'guest': guest_to_mobile_dict(guest),
-        'summary': mobile_summary_data(),
+        'summary': mobile_summary_data(guest.event),
     })
 
 
@@ -1385,12 +1902,16 @@ def mobile_guest_create(request):
         return JsonResponse({'success': False, 'message': 'Method not allowed'}, status=405)
     if not request.user.is_superuser:
         return JsonResponse({'success': False, 'message': 'Solo administradores pueden crear invitados.'}, status=403)
+    active_event = Event.get_active()
+    if active_event.is_archived:
+        return JsonResponse({'success': False, 'message': 'El evento actual está archivado en solo lectura.'}, status=403)
     data = parse_json_body(request)
     try:
         passes = validated_passes(data.get('passes'))
         payment_shares = split_group_payment(data.get('amount_paid'), passes)
         with transaction.atomic():
             guest = Guest(
+                event=active_event,
                 name=mobile_text(data, 'name'),
                 email=mobile_text(data, 'email'),
                 phone=mobile_text(data, 'phone'),
@@ -1406,7 +1927,7 @@ def mobile_guest_create(request):
         return JsonResponse({'success': False, 'message': ' '.join(error.messages)}, status=400)
     if guest.email:
         send_guest_email(guest)
-    return JsonResponse({'success': True, 'guest': guest_to_mobile_dict(guest), 'summary': mobile_summary_data()})
+    return JsonResponse({'success': True, 'guest': guest_to_mobile_dict(guest), 'summary': mobile_summary_data(active_event)})
 
 
 @mobile_json
@@ -1414,9 +1935,11 @@ def mobile_guest_create(request):
 def mobile_guest_detail(request, pk):
     if not request.user.is_superuser:
         return JsonResponse({'success': False, 'message': 'Solo administradores.'}, status=403)
-    guest = get_object_or_404(Guest, pk=pk)
+    guest = get_object_or_404(Guest.objects.select_related('event'), pk=pk)
     if request.method == 'GET':
         return JsonResponse({'success': True, 'guest': guest_to_mobile_dict(guest)})
+    if guest.event.is_archived:
+        return JsonResponse({'success': False, 'message': 'Este invitado pertenece a un evento histórico (solo lectura).'}, status=403)
     if request.method == 'DELETE':
         guest.delete()
         return JsonResponse({'success': True, 'summary': mobile_summary_data()})
@@ -1439,7 +1962,7 @@ def mobile_guest_detail(request, pk):
             save_guest_record(guest)
     except ValidationError as error:
         return JsonResponse({'success': False, 'message': ' '.join(error.messages)}, status=400)
-    return JsonResponse({'success': True, 'guest': guest_to_mobile_dict(guest), 'summary': mobile_summary_data()})
+    return JsonResponse({'success': True, 'guest': guest_to_mobile_dict(guest), 'summary': mobile_summary_data(guest.event)})
 
 
 @mobile_json
@@ -1448,11 +1971,13 @@ def mobile_guest_detail(request, pk):
 def mobile_guest_reset(request, pk):
     if not request.user.is_superuser:
         return JsonResponse({'success': False, 'message': 'Solo administradores.'}, status=403)
-    guest = get_object_or_404(Guest, pk=pk)
+    guest = get_object_or_404(Guest.objects.select_related('event'), pk=pk)
+    if guest.event.is_archived:
+        return JsonResponse({'success': False, 'message': 'Este invitado pertenece a un evento histórico (solo lectura).'}, status=403)
     guest.is_checked_in = False
     guest.checked_in_at = None
     guest.save(update_fields=['is_checked_in', 'checked_in_at'])
-    return JsonResponse({'success': True, 'guest': guest_to_mobile_dict(guest), 'summary': mobile_summary_data()})
+    return JsonResponse({'success': True, 'guest': guest_to_mobile_dict(guest), 'summary': mobile_summary_data(guest.event)})
 
 
 @mobile_json
@@ -1492,7 +2017,7 @@ def mobile_role_detail(request, pk):
 def mobile_report(request):
     if not request.user.is_superuser:
         return JsonResponse({'success': False, 'message': 'Solo administradores.'}, status=403)
-    data = build_executive_report_data(request.GET.get('gender', ''))
+    data = build_executive_report_data(request.GET.get('gender', ''), event=Event.get_active())
     data['success'] = True
     return JsonResponse(data)
 
@@ -1502,9 +2027,11 @@ def mobile_report(request):
 def mobile_raffle(request):
     if not request.user.is_superuser:
         return JsonResponse({'success': False, 'message': 'Solo administradores.'}, status=403)
-    candidates = Guest.objects.filter(is_checked_in=True).exclude(raffle_number__isnull=True).select_related('role').order_by('raffle_number')
+    active_event = Event.get_active()
+    candidates = Guest.objects.filter(event=active_event, is_checked_in=True).exclude(raffle_number__isnull=True).select_related('role').order_by('raffle_number')
     return JsonResponse({
         'success': True,
+        'event_name': active_event.name,
         'candidates': [{
             'id': guest.id,
             'name': guest.name,

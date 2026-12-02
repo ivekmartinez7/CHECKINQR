@@ -181,6 +181,216 @@
             color: white;
         }
 
+        .visually-hidden {
+            position: absolute;
+            clip-path: inset(50%);
+            overflow: hidden;
+            width: 1px;
+            height: 1px;
+            margin: -1px;
+            padding: 0;
+            border: 0;
+            white-space: nowrap;
+        }
+
+        .btn-secondary {
+            background: rgba(148, 163, 184, 0.14);
+            border: 1px solid var(--border-strong);
+            color: var(--text-soft);
+        }
+
+        .btn-secondary:hover {
+            background: rgba(148, 163, 184, 0.24);
+            color: var(--text-main);
+            box-shadow: none;
+        }
+
+        .btn-danger {
+            background: var(--danger);
+            color: white;
+        }
+
+        .btn-danger:hover {
+            background: #dc2626;
+            color: white;
+            box-shadow: 0 4px 12px rgba(239, 68, 68, 0.35);
+        }
+
+        .face-capture-box {
+            border: 1px solid var(--border-strong);
+            border-radius: 10px;
+            padding: 0.95rem;
+            margin: 0.25rem 0 1rem;
+            background: rgba(15, 23, 42, 0.45);
+        }
+
+        .face-capture-box legend {
+            padding: 0 0.45rem;
+            font-size: 0.85rem;
+            font-weight: 800;
+            color: var(--text-main);
+        }
+
+        .face-capture-head {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 0.5rem;
+            margin-bottom: 0.45rem;
+        }
+
+        .face-pill {
+            display: inline-flex;
+            align-items: center;
+            padding: 0.28rem 0.65rem;
+            border-radius: 999px;
+            font-size: 0.76rem;
+            font-weight: 700;
+            border: 1px solid var(--border);
+            color: var(--text-muted);
+            background: rgba(148, 163, 184, 0.1);
+        }
+
+        .face-pill[data-state="saved"],
+        .face-pill[data-state="ready"] {
+            color: #6ee7b7;
+            border-color: rgba(16, 185, 129, 0.38);
+            background: rgba(16, 185, 129, 0.16);
+        }
+
+        .face-capture-help {
+            margin: 0 0 0.75rem;
+            font-size: 0.8rem;
+            line-height: 1.4;
+            color: var(--text-muted);
+        }
+
+        .face-video-wrap {
+            margin-bottom: 0.75rem;
+            border-radius: 10px;
+            overflow: hidden;
+            border: 1px solid var(--border-strong);
+            background: #000;
+        }
+
+        .face-video {
+            width: 100%;
+            max-height: 320px;
+            display: block;
+            object-fit: cover;
+        }
+
+        .face-preview-canvas {
+            width: 100%;
+            max-width: 240px;
+            border-radius: 8px;
+            border: 1px solid rgba(20, 184, 166, 0.45);
+            margin: 0 auto 0.75rem;
+            display: block;
+        }
+
+        .face-preview-canvas[hidden],
+        .face-video-wrap[hidden],
+        .face-status[hidden],
+        .face-btn[hidden] {
+            display: none;
+        }
+
+        .face-actions {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 0.5rem;
+        }
+
+        .face-btn {
+            min-height: 48px;
+            font-size: max(0.92rem, 1em);
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            flex: 1 1 140px;
+            padding: 0.65rem 0.9rem;
+        }
+
+        .face-status {
+            margin: 0.75rem 0 0;
+            padding: 0.6rem 0.75rem;
+            border-radius: 8px;
+            font-size: 0.84rem;
+            line-height: 1.4;
+            background: rgba(148, 163, 184, 0.12);
+            color: var(--text-soft);
+        }
+
+        .face-status[data-tone="success"] {
+            background: rgba(16, 185, 129, 0.16);
+            color: #6ee7b7;
+            border: 1px solid rgba(16, 185, 129, 0.3);
+        }
+
+        .face-status[data-tone="error"] {
+            background: rgba(239, 68, 68, 0.16);
+            color: #fca5a5;
+            border: 1px solid rgba(239, 68, 68, 0.3);
+        }
+
+        .event-bar {
+            background: rgba(15, 23, 42, 0.9);
+            border-bottom: 1px solid var(--border);
+            padding: 0.6rem 1.5rem;
+        }
+
+        .event-bar-inner {
+            max-width: 1480px;
+            margin: 0 auto;
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            justify-content: space-between;
+            gap: 0.75rem;
+        }
+
+        .event-switcher-form {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 0.5rem;
+            flex: 1 1 320px;
+        }
+
+        .event-switcher-form label {
+            margin: 0;
+            white-space: nowrap;
+            color: var(--text-muted);
+            font-size: 0.82rem;
+        }
+
+        .event-switcher-form select {
+            margin: 0;
+            width: auto;
+            min-width: 220px;
+            max-width: 100%;
+            flex: 1 1 220px;
+            min-height: 44px;
+            font-size: max(0.95rem, 1em);
+            padding: 0.45rem 0.75rem;
+        }
+
+        .event-switcher-form button {
+            min-height: 44px;
+            padding: 0.5rem 0.9rem;
+        }
+
+        .archived-banner {
+            background: rgba(245, 158, 11, 0.14);
+            border-bottom: 1px solid rgba(245, 158, 11, 0.35);
+            color: #fde68a;
+            padding: 0.65rem 1.5rem;
+            font-size: 0.88rem;
+            font-weight: 600;
+            text-align: center;
+        }
+
         /* Responsive */
         @media (max-width: 768px) {
             header {
@@ -192,6 +402,8 @@
             .nav-links a {
                 margin: 0;
             }
+            .event-bar { padding: 0.65rem 1rem; }
+            .archived-banner { padding: 0.65rem 1rem; }
             main { padding: 1rem; }
         }
     </style>
@@ -205,10 +417,11 @@
             <a href="{% url 'dashboard' %}">Dashboard</a>
             {% endif %}
             {% if user.is_authenticated and user.is_superuser %}
+            <a href="{% url 'manage_events' %}">Eventos</a>
             <a href="/report/executive/">Reporte</a>
             <a href="{% url 'manage_staff' %}">Staff / Conectar</a>
             {% endif %}
-            <a href="{% url 'scanner' %}" class="btn">Escanear QR</a>
+            <a href="{% url 'scanner' %}" class="btn">Check-in</a>
             {% if user.is_authenticated %}
             <form action="{% url 'logout' %}" method="post" style="display: inline;">
                 {% csrf_token %}
@@ -217,6 +430,34 @@
             {% endif %}
         </nav>
     </header>
+
+    {% if current_event and all_events %}
+    <div class="event-bar">
+        <div class="event-bar-inner">
+            <form method="POST" action="{% url 'switch_event' %}" class="event-switcher-form" aria-label="Cambiar evento visible">
+                {% csrf_token %}
+                <input type="hidden" name="next" value="{{ request.get_full_path }}">
+                <label for="global-event-select">Evento:</label>
+                <select id="global-event-select" name="event_id">
+                    {% for ev in all_events %}
+                    <option value="{{ ev.pk }}" {% if ev.pk == current_event.pk %}selected{% endif %}>
+                        {{ ev.name }}{% if ev.is_active %} (Actual){% elif ev.is_archived %} (Histórico · Solo lectura){% endif %}
+                    </option>
+                    {% endfor %}
+                </select>
+                <button type="submit" class="btn btn-secondary">Cambiar</button>
+            </form>
+            {% if user.is_superuser %}
+            <a href="{% url 'manage_events' %}" class="btn btn-secondary" style="min-height: 44px; display: inline-flex; align-items: center;">+ Crear / Gestionar eventos</a>
+            {% endif %}
+        </div>
+    </div>
+    {% if current_event.is_archived %}
+    <div class="archived-banner" role="status">
+        Modo histórico (Solo lectura): estás consultando «{{ current_event.name }}». Los datos están protegidos contra cambios accidentales.
+    </div>
+    {% endif %}
+    {% endif %}
 
     <main>
         {% block content %}{% endblock %}

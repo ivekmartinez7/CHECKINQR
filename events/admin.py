@@ -1,15 +1,23 @@
 from django.contrib import admin
-from .models import Guest, GuestRole, SatisfactionQuestion, SatisfactionResponse
+from .models import Event, Guest, GuestRole, SatisfactionQuestion, SatisfactionResponse
+
+
+@admin.register(Event)
+class EventAdmin(admin.ModelAdmin):
+    list_display = ('name', 'date_label', 'location_name', 'pass_price', 'is_active', 'is_archived', 'created_at')
+    list_filter = ('is_active', 'is_archived')
+    search_fields = ('name', 'location_name', 'location_address')
 
 
 @admin.register(GuestRole)
 class GuestRoleAdmin(admin.ModelAdmin):
     search_fields = ('name',)
 
+
 @admin.register(Guest)
 class GuestAdmin(admin.ModelAdmin):
-    list_display = ('name', 'guest_type', 'parent', 'role', 'school', 'gender', 'amount_paid', 'raffle_number', 'is_checked_in', 'created_at')
-    list_filter = ('guest_type', 'role', 'school', 'gender', 'is_checked_in')
+    list_display = ('name', 'event', 'guest_type', 'parent', 'role', 'school', 'gender', 'amount_paid', 'raffle_number', 'is_checked_in', 'created_at')
+    list_filter = ('event', 'guest_type', 'role', 'school', 'gender', 'is_checked_in')
     search_fields = ('name', 'email', 'phone', 'school', 'raffle_number')
 
 

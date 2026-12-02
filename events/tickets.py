@@ -27,9 +27,12 @@ def whatsapp_ticket_link(guest, group_size):
     if not phone:
         return ''
     holder = guest.parent if guest.parent_id else guest
+    event = holder.event if holder.event_id else None
+    event_name = event.name if event else settings.EVENT_NAME
+    event_date = event.date_label if event else settings.EVENT_DATE_LABEL
     access = f'Pases del grupo: {group_size}.' if group_size > 1 else 'Pase individual.'
-    message = [f'Hola, {holder.name}. Tu registro está confirmado.', settings.EVENT_NAME, access]
-    if settings.EVENT_DATE_LABEL:
-        message.append(settings.EVENT_DATE_LABEL)
+    message = [f'Hola, {holder.name}. Tu registro está confirmado.', event_name, access]
+    if event_date:
+        message.append(event_date)
     message.extend(['Presenta el QR actualizado de tu boleto en la entrada:', public_ticket_url(holder)])
     return 'https://wa.me/' + phone + '?' + urlencode({'text': '\n'.join(message)})

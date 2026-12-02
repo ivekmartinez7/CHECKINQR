@@ -404,7 +404,7 @@
                     </div>
                     <div class="location-qr">
                         <a href="{{ event_location_map_url }}" target="_blank" rel="noopener">
-                            <img src="{% url 'location_qr' %}" alt="QR de ubicación">
+                            <img src="{% url 'location_qr' %}{% if ticket_event_id %}?event={{ ticket_event_id }}{% endif %}" alt="QR de ubicación">
                         </a>
                         <div>
                             <div class="detail-item-title">QR de ubicación</div>

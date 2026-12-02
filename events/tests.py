@@ -5,11 +5,19 @@ from urllib.parse import parse_qs, urlsplit
 
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
-from django.test import Client, TestCase, override_settings
+from django.test import Client, TestCase, TransactionTestCase, override_settings
 from PIL import Image
 from django.urls import reverse
 
-from .models import ChatMessage, Guest, SatisfactionQuestion, SatisfactionResponse
+from .models import (
+    CURRENT_EVENT_NAME,
+    LEGACY_EVENT_NAME,
+    ChatMessage,
+    Event,
+    Guest,
+    SatisfactionQuestion,
+    SatisfactionResponse,
+)
 from .tickets import whatsapp_phone
 from .views import generate_dynamic_token
 
@@ -296,3 +304,317 @@ class ExecutiveReportTests(TestCase):
         self.assertEqual(data['summary']['total'], 1)
         self.assertEqual(data['summary']['attendance_rate'], 100.0)
         self.assertEqual(data['summary']['total_paid'], 125.50)
+
+
+class FacialCheckInTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.admin = get_user_model().objects.create_superuser('face-admin')
+        cls.staff = get_user_model().objects.create_user('face-staff', password='safe-password')
+        cls.staff.is_staff = True
+        cls.staff.save()
+
+    def _vector(self, base_value):
+        return [round(base_value + (i % 5) * 0.001, 6) for i in range(128)]
+
+    def test_guest_face_enrollment_update_and_clear(self):
+        self.client.force_login(self.admin)
+        descriptor = self._vector(0.1)
+
+        response = self.client.post(reverse('dashboard'), {
+            'name': 'Ana Rostro',
+            'passes': '1',
+            'face_descriptor': json.dumps(descriptor),
+        })
+        self.assertEqual(response.status_code, 302)
+        guest = Guest.objects.get(name='Ana Rostro')
+        self.assertTrue(guest.has_face_profile)
+        self.assertEqual(len(guest.face_descriptor), 128)
+
+        bad_response = self.client.post(reverse('dashboard'), {
+            'name': 'Rostro Invalido',
+            'passes': '1',
+            'face_descriptor': json.dumps([0.1, 0.2]),
+        })
+        self.assertEqual(bad_response.status_code, 200)
+        self.assertFalse(Guest.objects.filter(name='Rostro Invalido').exists())
+
+        clear_response = self.client.post(reverse('edit_guest', args=[guest.pk]), {
+            'name': 'Ana Rostro',
+            'passes': '1',
+            'clear_face_descriptor': '1',
+        })
+        self.assertEqual(clear_response.status_code, 302)
+        guest.refresh_from_db()
+        self.assertFalse(guest.has_face_profile)
+        self.assertIsNone(guest.face_descriptor)
+
+    def _vector_at_distance(self, base_vec, distance):
+        # Shifting only the first coordinate shifts Euclidean distance by exactly `distance`.
+        vec = list(base_vec)
+        vec[0] = round(vec[0] + distance, 6)
+        return vec
+
+    def test_face_identify_and_checkin_flow(self):
+        url = reverse('api_check_in_face')
+        target_vec = self._vector(0.25)
+        other_vec = self._vector(0.9)
+        auto_guest = Guest.objects.create(name='Ana Auto', face_descriptor=target_vec)
+        auth_guest = Guest.objects.create(name='Carlos Autorizar', face_descriptor=other_vec)
+
+        # Requires staff auth
+        self.assertEqual(
+            self.client.post(url, json.dumps({'descriptor': target_vec}), content_type='application/json').status_code,
+            302,
+        )
+
+        self.client.force_login(self.staff)
+
+        # 1) 90%-100% (d=0.15 -> 97%) auto check-in immediately
+        high_probe = self._vector_at_distance(target_vec, 0.15)
+        auto_resp = self.client.post(
+            url,
+            json.dumps({'action': 'identify', 'descriptor': high_probe}),
+            content_type='application/json',
+        )
+        self.assertEqual(auto_resp.status_code, 200)
+        auto_data = auto_resp.json()
+        self.assertTrue(auto_data['success'])
+        self.assertEqual(auto_data['decision'], 'auto_checked_in')
+        self.assertGreaterEqual(auto_data['confidence'], 90)
+        self.assertFalse(auto_data['already_checked'])
+        self.assertEqual(auto_data['guest']['id'], auto_guest.pk)
+        auto_guest.refresh_from_db()
+        self.assertTrue(auto_guest.is_checked_in)
+
+        # Repeating 90%-100% reports already_checked
+        repeat_auto = self.client.post(
+            url,
+            json.dumps({'action': 'identify', 'descriptor': high_probe}),
+            content_type='application/json',
+        )
+        self.assertEqual(repeat_auto.status_code, 200)
+        self.assertTrue(repeat_auto.json()['already_checked'])
+
+        # 2) 75%-89% (d=0.38 -> 83%) requires staff authorization, does NOT auto check-in
+        mid_probe = self._vector_at_distance(other_vec, 0.38)
+        mid_resp = self.client.post(
+            url,
+            json.dumps({'action': 'identify', 'descriptor': mid_probe}),
+            content_type='application/json',
+        )
+        self.assertEqual(mid_resp.status_code, 200)
+        mid_data = mid_resp.json()
+        self.assertTrue(mid_data['success'])
+        self.assertEqual(mid_data['decision'], 'require_authorization')
+        self.assertGreaterEqual(mid_data['confidence'], 75)
+        self.assertLess(mid_data['confidence'], 90)
+        self.assertEqual(mid_data['guest']['id'], auth_guest.pk)
+        auth_guest.refresh_from_db()
+        self.assertFalse(auth_guest.is_checked_in)
+
+        # Authorizing the 75%-89% match checks the guest in
+        confirm_resp = self.client.post(
+            url,
+            json.dumps({'action': 'checkin', 'guest_id': auth_guest.pk, 'descriptor': mid_probe}),
+            content_type='application/json',
+        )
+        self.assertEqual(confirm_resp.status_code, 200)
+        self.assertTrue(confirm_resp.json()['success'])
+        self.assertFalse(confirm_resp.json()['already_checked'])
+        auth_guest.refresh_from_db()
+        self.assertTrue(auth_guest.is_checked_in)
+
+        # 3) Below 75% (d=0.52 -> 68%) is rejected and asks to retake image
+        low_probe = self._vector_at_distance(other_vec, 0.52)
+        low_resp = self.client.post(
+            url,
+            json.dumps({'action': 'identify', 'descriptor': low_probe}),
+            content_type='application/json',
+        )
+        self.assertEqual(low_resp.status_code, 404)
+        low_data = low_resp.json()
+        self.assertFalse(low_data['success'])
+        self.assertEqual(low_data['decision'], 'retry')
+        self.assertLess(low_data['confidence'], 75)
+
+        # Direct checkin attempt with <75% descriptor is rejected with 403
+        mismatch = self.client.post(
+            url,
+            json.dumps({'action': 'checkin', 'guest_id': auth_guest.pk, 'descriptor': low_probe}),
+            content_type='application/json',
+        )
+        self.assertEqual(mismatch.status_code, 403)
+
+    def test_ambiguous_high_confidence_requires_authorization(self):
+        self.client.force_login(self.staff)
+        url = reverse('api_check_in_face')
+        vec_a = self._vector(0.4)
+        vec_b = self._vector_at_distance(vec_a, 0.02)
+        guest_a = Guest.objects.create(name='Gemelo A', face_descriptor=vec_a)
+        Guest.objects.create(name='Gemelo B', face_descriptor=vec_b)
+
+        resp = self.client.post(
+            url,
+            json.dumps({'action': 'identify', 'descriptor': vec_a}),
+            content_type='application/json',
+        )
+        self.assertEqual(resp.status_code, 200)
+        data = resp.json()
+        self.assertEqual(data['decision'], 'require_authorization')
+        guest_a.refresh_from_db()
+        self.assertFalse(guest_a.is_checked_in)
+
+
+class MultiEventTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.admin = get_user_model().objects.create_superuser('event-admin', password='safe-password')
+
+    def setUp(self):
+        self.client.force_login(self.admin)
+
+    def test_seeded_events_exist_with_expected_defaults(self):
+        legacy = Event.objects.get(name=LEGACY_EVENT_NAME)
+        current = Event.objects.get(name=CURRENT_EVENT_NAME)
+        self.assertTrue(legacy.is_archived)
+        self.assertFalse(legacy.is_active)
+        self.assertTrue(current.is_active)
+        self.assertFalse(current.is_archived)
+        self.assertIn('Torre Halcón', current.location_name)
+        self.assertEqual(str(current.pass_price), '350.00')
+
+    def test_archived_event_is_strictly_read_only_and_viewable(self):
+        legacy = Event.objects.get(name=LEGACY_EVENT_NAME)
+        legacy_guest = Guest.objects.create(event=legacy, name='Maestro Histórico', amount_paid='350.00', raffle_number=7)
+
+        # Switch session view to archived Comida del Maestro
+        self.assertEqual(
+            self.client.post(reverse('switch_event'), {'event_id': str(legacy.pk), 'next': reverse('dashboard')}).status_code,
+            302,
+        )
+
+        # Viewable in dashboard, report, ticket, and JSON backup
+        dash = self.client.get(reverse('dashboard'))
+        self.assertContains(dash, 'Maestro Histórico')
+        self.assertContains(dash, 'Modo histórico (Solo lectura)')
+        self.assertNotContains(dash, 'Agregar Invitado')
+
+        report = self.client.get(reverse('executive_report_json')).json()
+        self.assertEqual(report['event']['name'], LEGACY_EVENT_NAME)
+        self.assertEqual(report['summary']['total'], 1)
+
+        backup = self.client.get(reverse('export_event_backup_json', args=[legacy.pk]))
+        self.assertEqual(backup.status_code, 200)
+        backup_data = backup.json()
+        self.assertEqual(backup_data['event']['name'], LEGACY_EVENT_NAME)
+        self.assertEqual(backup_data['guests_count'], 1)
+        self.assertEqual(backup_data['guests'][0]['name'], 'Maestro Histórico')
+
+        # Mutations are blocked on archived event
+        self.client.post(reverse('dashboard'), {'name': 'Intruso', 'passes': '1'})
+        self.assertFalse(Guest.objects.filter(name='Intruso').exists())
+
+        self.client.post(reverse('edit_guest', args=[legacy_guest.pk]), {'name': 'Modificado', 'passes': '1'})
+        legacy_guest.refresh_from_db()
+        self.assertEqual(legacy_guest.name, 'Maestro Histórico')
+
+        self.client.post(reverse('delete_guest', args=[legacy_guest.pk]))
+        self.assertTrue(Guest.objects.filter(pk=legacy_guest.pk).exists())
+
+        qr_resp = self.client.post(reverse('api_check_in'), {'uuid': str(legacy_guest.uuid)})
+        self.assertEqual(qr_resp.status_code, 403)
+        legacy_guest.refresh_from_db()
+        self.assertFalse(legacy_guest.is_checked_in)
+
+        face_resp = self.client.post(
+            reverse('api_check_in_face'),
+            json.dumps({'descriptor': [0.1] * 128}),
+            content_type='application/json',
+        )
+        self.assertEqual(face_resp.status_code, 403)
+
+    def test_create_new_clean_event_and_independent_raffle_numbers(self):
+        legacy = Event.objects.get(name=LEGACY_EVENT_NAME)
+        Guest.objects.create(event=legacy, name='Viejo Rifa 10', raffle_number=10)
+
+        create_resp = self.client.post(reverse('manage_events'), {
+            'action': 'create',
+            'name': 'Posada D-I-249 2026',
+            'date_label': '20 de diciembre, 10:00 h',
+            'pass_price': '400.00',
+            'location_name': 'Salón Nuevo',
+            'location_address': 'Calle Principal 123',
+            'set_active': '1',
+        })
+        self.assertEqual(create_resp.status_code, 302)
+        new_event = Event.objects.get(name='Posada D-I-249 2026')
+        self.assertTrue(new_event.is_active)
+        self.assertEqual(new_event.guests.count(), 0)
+
+        # Dashboard now shows clean event with 0 guests
+        dash = self.client.get(reverse('dashboard'))
+        self.assertContains(dash, 'Posada D-I-249 2026')
+        self.assertNotContains(dash, 'Viejo Rifa 10')
+
+        # Raffle number 10 is allowed again in the new event without colliding with legacy event
+        new_guest = Guest.objects.create(event=new_event, name='Nuevo Rifa 10', raffle_number=10, amount_paid='100.00')
+        self.assertEqual(new_guest.raffle_number, 10)
+        self.assertEqual(str(new_guest.balance_due), '300.00')
+
+    def test_empty_archived_event_allows_one_time_excel_import_without_emails(self):
+        legacy = Event.objects.get(name=LEGACY_EVENT_NAME)
+        self.assertEqual(legacy.guests.count(), 0)
+        self.client.post(reverse('switch_event'), {'event_id': str(legacy.pk), 'next': reverse('dashboard')})
+
+        import openpyxl
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        ws.append(['Nombre', 'Correo', 'Teléfono', 'Pases', 'Rol', 'Escuela/Servicio', 'Género', 'Monto Pagado'])
+        ws.append(['Maestro Respaldo', 'maestro@ejemplo.com', '2281234567', 1, 'Docente', 'Primaria 1', 'M', 350])
+        excel_buf = BytesIO()
+        wb.save(excel_buf)
+        excel_buf.seek(0)
+        excel_buf.name = 'respaldo_comida.xlsx'
+
+        with patch('events.views.send_guest_email') as mocked_email:
+            resp = self.client.post(reverse('import_excel'), {'excel_file': excel_buf})
+        self.assertEqual(resp.status_code, 302)
+        mocked_email.assert_not_called()
+        self.assertEqual(legacy.guests.count(), 1)
+        self.assertEqual(legacy.guests.first().name, 'Maestro Respaldo')
+
+        # Second import into now-populated archived event is blocked
+        excel_buf.seek(0)
+        excel_buf.name = 'respaldo_comida_2.xlsx'
+        self.client.post(reverse('import_excel'), {'excel_file': excel_buf})
+        self.assertEqual(legacy.guests.count(), 1)
+
+
+class EventMigrationTests(TransactionTestCase):
+    def test_seed_preserves_existing_guests_in_desayuno_and_leaves_legacy_empty(self):
+        from django.db import connection
+        from django.db.migrations.executor import MigrationExecutor
+
+        executor = MigrationExecutor(connection)
+        executor.migrate([('events', '0010_guest_face_descriptor')])
+        old_apps = executor.loader.project_state([('events', '0010_guest_face_descriptor')]).apps
+        OldGuest = old_apps.get_model('events', 'Guest')
+        pre_guest = OldGuest.objects.create(name='Invitado Pre-Migracion', amount_paid='350.00')
+
+        executor = MigrationExecutor(connection)
+        executor.migrate([('events', '0011_event_and_guest_event')])
+        new_apps = executor.loader.project_state([('events', '0011_event_and_guest_event')]).apps
+        NewEvent = new_apps.get_model('events', 'Event')
+        NewGuest = new_apps.get_model('events', 'Guest')
+
+        current = NewEvent.objects.get(name=CURRENT_EVENT_NAME)
+        legacy = NewEvent.objects.get(name=LEGACY_EVENT_NAME)
+        migrated_guest = NewGuest.objects.get(pk=pre_guest.pk)
+        self.assertEqual(migrated_guest.event_id, current.pk)
+        self.assertTrue(current.is_active)
+        self.assertFalse(current.is_archived)
+        self.assertTrue(legacy.is_archived)
+        self.assertEqual(NewGuest.objects.filter(event_id=legacy.pk).count(), 0)
+
+

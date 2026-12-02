@@ -1,4 +1,5 @@
 {% extends 'base.html' %}
+{% load static %}
 
 {% block extra_css %}
 <style>
@@ -6,72 +7,224 @@
         display: flex;
         flex-direction: column;
         align-items: center;
-        gap: 2rem;
+        gap: 1.25rem;
+        width: 100%;
+        max-width: 760px;
+        margin: 0 auto;
     }
-    
+
+    .messages-stack {
+        width: 100%;
+        display: grid;
+        gap: 0.5rem;
+    }
+
+    .alert-banner {
+        padding: 0.9rem 1rem;
+        border-radius: 8px;
+        font-size: 0.92rem;
+        background: rgba(16, 185, 129, 0.16);
+        border-left: 4px solid var(--success);
+        color: var(--text-main);
+    }
+
+    .alert-banner.alert-error {
+        background: rgba(239, 68, 68, 0.18);
+        border-left-color: var(--danger);
+    }
+
+    .alert-banner.alert-warning {
+        background: rgba(245, 158, 11, 0.18);
+        border-left-color: var(--warning);
+    }
+
+    .checkin-tabs-shell {
+        width: 100%;
+    }
+
+    .checkin-tablist {
+        display: flex;
+        overflow-x: auto;
+        scroll-snap-type: inline proximity;
+        gap: 0.25rem;
+        border-bottom: 1px solid var(--border-strong);
+        margin-bottom: 1rem;
+        scrollbar-width: none;
+    }
+
+    .checkin-tablist::-webkit-scrollbar {
+        display: none;
+    }
+
+    .checkin-tablist [role="tab"] {
+        position: relative;
+        flex: none;
+        scroll-snap-align: start;
+        background: transparent;
+        border: 0;
+        color: var(--text-muted);
+        font-family: inherit;
+        font-size: max(1rem, 1em);
+        font-weight: 700;
+        padding: 0.85rem 1.15rem;
+        min-height: 48px;
+        cursor: pointer;
+        white-space: nowrap;
+        transition: color 0.18s ease;
+    }
+
+    .checkin-tablist [role="tab"]:hover {
+        color: var(--text-main);
+    }
+
+    .checkin-tablist [role="tab"]:focus-visible {
+        outline: 2px solid var(--accent);
+        outline-offset: -2px;
+        border-radius: 6px;
+    }
+
+    .checkin-tablist [role="tab"][aria-selected="true"] {
+        color: var(--accent);
+    }
+
+    .checkin-tablist [role="tab"][aria-selected="true"]::after {
+        content: "";
+        position: absolute;
+        inset: auto 0 0;
+        border-block-end: 3px solid var(--accent);
+    }
+
+    .checkin-panel {
+        width: 100%;
+    }
+
+    .checkin-panel[hidden] {
+        display: none;
+    }
+
+    .panel-card-narrow {
+        width: 100%;
+        max-width: 540px;
+        margin: 0 auto;
+        text-align: center;
+    }
+
     #reader {
         width: 100%;
         max-width: 500px;
-        border-radius: 16px;
+        margin: 0 auto;
+        border-radius: 14px;
         overflow: hidden;
         border: 2px solid var(--glass-border);
         background: #000;
     }
-    
+
     .result-card {
         display: none;
         width: 100%;
-        max-width: 500px;
+        max-width: 540px;
         text-align: center;
-        animation: fadeIn 0.5s ease;
+        animation: fadeIn 0.35s ease;
     }
-    
+
     @keyframes fadeIn {
-        from { opacity: 0; transform: translateY(10px); }
+        from { opacity: 0; transform: translateY(8px); }
         to { opacity: 1; transform: translateY(0); }
     }
-    
+
     .result-icon {
-        font-size: 4rem;
-        margin-bottom: 1rem;
+        font-size: 3.5rem;
+        margin-bottom: 0.6rem;
     }
-    
+
     .success-icon { color: var(--success); }
     .error-icon { color: var(--danger); }
     .warning-icon { color: #f59e0b; }
-    
+
     .guest-info {
-        background: rgba(0,0,0,0.2);
-        padding: 1.5rem;
+        background: rgba(0, 0, 0, 0.24);
+        padding: 1.25rem;
         border-radius: 12px;
-        margin-top: 1rem;
+        margin-top: 0.85rem;
     }
-    
+
     .guest-name {
-        font-size: 1.5rem;
-        font-weight: 700;
-        margin-bottom: 0.5rem;
+        font-size: 1.4rem;
+        font-weight: 800;
+        margin-bottom: 0.35rem;
     }
-    
+
     .guest-details {
-        font-size: 1.1rem;
+        font-size: 1rem;
         color: var(--text-muted);
     }
-    
+
     .raffle-number {
-        font-size: 2rem;
-        font-weight: 700;
+        font-size: 1.85rem;
+        font-weight: 800;
         color: var(--accent);
-        margin-top: 0.5rem;
+        margin-top: 0.45rem;
     }
 
-    #scan-btn {
+    .face-checkin-meta {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 0.45rem;
+        margin-bottom: 0.85rem;
+    }
+
+    .face-rules-hint {
+        margin: 0;
+        font-size: 0.78rem;
+        color: var(--text-muted);
+    }
+
+    .face-match-card {
+        margin-top: 1rem;
+        padding: 1.1rem;
+        border-radius: 10px;
+        border: 1px solid rgba(245, 158, 11, 0.45);
+        background: rgba(15, 23, 42, 0.72);
+        text-align: center;
+    }
+
+    .face-match-card[hidden] {
+        display: none;
+    }
+
+    .face-confidence {
+        display: inline-flex;
+        align-items: center;
+        padding: 0.3rem 0.7rem;
+        border-radius: 999px;
+        font-size: 0.82rem;
+        font-weight: 800;
+        color: #6ee7b7;
+        background: rgba(16, 185, 129, 0.16);
+        border: 1px solid rgba(16, 185, 129, 0.32);
+        margin-bottom: 0.55rem;
+    }
+
+    .face-confidence[data-tier="warning"] {
+        color: #fde68a;
+        background: rgba(245, 158, 11, 0.18);
+        border-color: rgba(245, 158, 11, 0.4);
+    }
+
+    .face-match-actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.6rem;
         margin-top: 1rem;
     }
 
-    .manual-panel {
-        width: 100%;
-        max-width: 760px;
+    .face-match-actions .btn {
+        flex: 1 1 180px;
+        min-height: 48px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
     }
 
     .manual-search {
@@ -79,6 +232,13 @@
         grid-template-columns: 1fr auto;
         gap: 0.75rem;
         align-items: end;
+    }
+
+    .manual-search input,
+    .manual-search button {
+        min-height: 48px;
+        font-size: max(1rem, 1em);
+        margin-bottom: 0;
     }
 
     .manual-results {
@@ -114,7 +274,10 @@
         gap: 0.5rem;
     }
 
-    .manual-check-form input {
+    .manual-check-form input,
+    .manual-check-form button {
+        min-height: 48px;
+        font-size: max(1rem, 1em);
         margin-bottom: 0;
     }
 
@@ -126,12 +289,6 @@
         background: rgba(16, 185, 129, 0.16);
         color: #6ee7b7;
         border: 1px solid rgba(16, 185, 129, 0.28);
-    }
-
-    .btn-secondary {
-        background: rgba(148, 163, 184, 0.12);
-        border: 1px solid var(--border);
-        color: var(--text-soft);
     }
 
     @media (max-width: 720px) {
@@ -150,24 +307,178 @@
 
 {% block content %}
 <div class="scanner-container">
-    <div class="glass-panel" style="width: 100%; max-width: 500px; text-align: center;">
-        <h2>Escanear Código QR</h2>
-        <p style="color: var(--text-muted); margin-bottom: 1.5rem;">Apunta la cámara al código QR del invitado para registrar su entrada.</p>
-        
-        <div id="reader"></div>
-        <button id="scan-btn" class="btn" style="display: none;" onclick="startScanner()">Escanear Otro</button>
-        
-        <div style="margin-top: 1rem;">
-            <p style="font-size: 0.9rem; color: var(--text-muted); margin-bottom: 0.5rem;">¿Usas pistola lectora física?</p>
-            <input type="text" id="manual-uuid" placeholder="Haz clic aquí y escanea..." style="width: 100%; text-align: center; border-color: var(--primary);" autofocus autocomplete="off">
+    {% if messages %}
+    <div class="messages-stack" role="status" aria-live="polite">
+        {% for message in messages %}
+        <div class="alert-banner {% if message.tags == 'error' %}alert-error{% elif message.tags == 'warning' %}alert-warning{% endif %}">
+            {{ message }}
+        </div>
+        {% endfor %}
+    </div>
+    {% endif %}
+
+    {% if current_event.is_archived %}
+    <div class="glass-panel panel-card-narrow">
+        <h2>Evento histórico (Solo lectura)</h2>
+        <p style="color: var(--text-muted); margin-bottom: 1.25rem;">
+            Estás consultando «{{ current_event.name }}». El escáner y el check-in están deshabilitados para proteger los registros históricos. Usa el selector de evento arriba para cambiar al evento actual.
+        </p>
+        <a href="{% url 'dashboard' %}" class="btn">Volver al Dashboard</a>
+    </div>
+    {% else %}
+    <div class="checkin-tabs-shell">
+        <div class="checkin-tablist" role="tablist" focusgroup="tablist nomemory" aria-label="Métodos de check-in">
+            <button
+                type="button"
+                role="tab"
+                id="tab-qr"
+                data-tab-target="panel-qr"
+                aria-selected="{% if manual_query %}false{% else %}true{% endif %}"
+                {% if not manual_query %}focusgroupstart{% endif %}>
+                Código QR
+            </button>
+            <button
+                type="button"
+                role="tab"
+                id="tab-face"
+                data-tab-target="panel-face"
+                aria-selected="false">
+                Reconocimiento Facial
+            </button>
+            <button
+                type="button"
+                role="tab"
+                id="tab-manual"
+                data-tab-target="panel-manual"
+                aria-selected="{% if manual_query %}true{% else %}false{% endif %}"
+                {% if manual_query %}focusgroupstart{% endif %}>
+                Por Nombre
+            </button>
+        </div>
+
+        <!-- Tab 1: QR Scanner -->
+        <div class="checkin-panel" id="panel-qr" role="tabpanel" aria-labelledby="tab-qr" {% if manual_query %}hidden{% endif %}>
+            <div class="glass-panel panel-card-narrow">
+                <h2>Escanear Código QR</h2>
+                <p style="color: var(--text-muted); margin-bottom: 1.25rem;">Apunta la cámara al código QR del invitado para registrar su entrada.</p>
+
+                <div id="reader"></div>
+                <button type="button" id="scan-btn" class="btn face-btn" style="display: none; margin-top: 1rem;">Escanear Otro</button>
+
+                <div style="margin-top: 1.1rem; text-align: left;">
+                    <label for="manual-uuid">¿Usas pistola lectora física?</label>
+                    <input type="text" id="manual-uuid" placeholder="Haz clic aquí y escanea..." style="text-align: center; border-color: var(--primary); font-size: max(1rem, 1em); min-height: 48px;" autocomplete="off">
+                </div>
+            </div>
+        </div>
+
+        <!-- Tab 2: Facial Check-in -->
+        <div class="checkin-panel" id="panel-face" role="tabpanel" aria-labelledby="tab-face" hidden>
+            <div class="glass-panel panel-card-narrow">
+                <h2>Check-in Facial</h2>
+                <p style="color: var(--text-muted); margin-bottom: 0.75rem;">
+                    Si el invitado no trae su QR, identifícalo con cámara en vivo, foto rápida o imagen de galería.
+                </p>
+                <div class="face-checkin-meta">
+                    <span class="face-pill" data-state="{% if face_enrolled_count %}saved{% else %}empty{% endif %}">
+                        {{ face_enrolled_count }} invitado{{ face_enrolled_count|pluralize }} con rostro registrado
+                    </span>
+                    <p class="face-rules-hint">
+                        90%–100%: check-in automático · 75%–89%: pide autorización · menos de 75%: volver a sacar imagen
+                    </p>
+                </div>
+
+                <div class="face-video-wrap" id="face-scan-video-wrap" hidden>
+                    <video class="face-video" id="face-scan-video" playsinline autoplay muted></video>
+                </div>
+
+                <canvas class="face-preview-canvas" id="face-scan-preview" hidden aria-label="Vista previa del rostro escaneado"></canvas>
+
+                <div class="face-actions">
+                    <button type="button" class="btn face-btn" id="face-start-btn">Cámara en vivo</button>
+                    <button type="button" class="btn face-btn" id="face-identify-btn" hidden>Identificar rostro</button>
+                    <button type="button" class="btn btn-secondary face-btn" id="face-switch-btn" hidden>Cambiar cámara</button>
+                    <button type="button" class="btn btn-secondary face-btn" id="face-stop-btn" hidden>Detener cámara</button>
+
+                    <input type="file" accept="image/*" capture="environment" class="visually-hidden" id="face-scan-file" aria-label="Tomar foto para check-in facial">
+                    <button type="button" class="btn btn-secondary face-btn" id="face-photo-btn">Tomar foto</button>
+
+                    <input type="file" accept="image/*" class="visually-hidden" id="face-scan-gallery-file" aria-label="Subir imagen desde galería para check-in facial">
+                    <button type="button" class="btn btn-secondary face-btn" id="face-gallery-btn">Subir imagen</button>
+                </div>
+
+                <p class="face-status" id="face-scan-status" role="status" aria-live="polite" hidden></p>
+
+                <div class="face-match-card" id="face-match-card" hidden>
+                    <span class="face-confidence" id="face-match-confidence" data-tier="warning"></span>
+                    <div class="guest-name" id="face-match-name"></div>
+                    <div class="guest-details" id="face-match-role"></div>
+                    <div class="guest-details" id="face-match-school"></div>
+                    <div class="raffle-number" id="face-match-raffle"></div>
+                    <p id="face-match-note" style="color: var(--text-muted); margin: 0.65rem 0 0;"></p>
+                    <div class="face-match-actions">
+                        <button type="button" class="btn btn-success" id="face-confirm-checkin-btn">Autorizar y confirmar check-in</button>
+                        <button type="button" class="btn btn-secondary" id="face-retry-btn">Volver a sacar imagen</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Tab 3: Manual Check-in by Name -->
+        <div class="checkin-panel" id="panel-manual" role="tabpanel" aria-labelledby="tab-manual" {% if not manual_query %}hidden{% endif %}>
+            <div class="glass-panel">
+                <h2>Check-in por Nombre</h2>
+                <p style="color: var(--text-muted); margin-bottom: 1rem;">Si el invitado no trae QR ni rostro registrado, búscalo por nombre, teléfono, escuela o titular. Para marcar entrada se requiere tu contraseña de staff.</p>
+                <search>
+                    <form method="GET" action="{% url 'scanner' %}" class="manual-search" aria-label="Buscar invitado para check-in manual">
+                        <div>
+                            <label for="manual-search-q">Buscar invitado</label>
+                            <input type="search" id="manual-search-q" name="q" value="{{ manual_query }}" placeholder="Nombre, teléfono, correo, escuela o titular" enterkeyhint="search">
+                        </div>
+                        <button type="submit" class="btn">Buscar</button>
+                    </form>
+                </search>
+
+                {% if manual_query %}
+                <div class="manual-results">
+                    {% for guest in manual_results %}
+                    <div class="manual-row">
+                        <div>
+                            <div class="manual-name">{{ guest.name }}</div>
+                            <div class="manual-meta">
+                                {{ guest.get_guest_type_display }} · {{ guest.role.name|default:"Sin Rol" }} · Rifa #{{ guest.raffle_number }}
+                                {% if guest.parent %} · Titular: {{ guest.parent.name }}{% endif %}
+                            </div>
+                            <div class="manual-meta">
+                                {{ guest.phone|default:"Sin teléfono" }}{% if guest.school %} · {{ guest.school }}{% endif %}
+                            </div>
+                        </div>
+                        {% if guest.is_checked_in %}
+                        <div class="manual-status">Ya ingresó</div>
+                        {% else %}
+                        <form method="POST" action="{% url 'manual_checkin' guest.pk %}" class="manual-check-form">
+                            {% csrf_token %}
+                            <input type="hidden" name="next" value="{{ request.get_full_path }}">
+                            <label class="visually-hidden" for="staff-password-{{ guest.pk }}">Contraseña de staff</label>
+                            <input type="password" id="staff-password-{{ guest.pk }}" name="staff_password" placeholder="Contraseña de staff" autocomplete="current-password" required>
+                            <button type="submit" class="btn">Confirmar llegada</button>
+                        </form>
+                        {% endif %}
+                    </div>
+                    {% empty %}
+                    <p style="color: var(--text-muted);">No encontré invitados con esa búsqueda.</p>
+                    {% endfor %}
+                </div>
+                {% endif %}
+            </div>
         </div>
     </div>
-    
-    <div id="result-card" class="glass-panel result-card">
-        <div id="result-icon" class="result-icon"></div>
+
+    <div id="result-card" class="glass-panel result-card" role="status" aria-live="polite">
+        <div id="result-icon" class="result-icon" aria-hidden="true"></div>
         <h2 id="result-title"></h2>
         <p id="result-message" style="color: var(--text-muted);"></p>
-        
+
         <div id="guest-info" class="guest-info" style="display: none;">
             <div id="guest-name" class="guest-name"></div>
             <div id="guest-role" class="guest-details"></div>
@@ -175,63 +486,22 @@
             <div id="guest-raffle" class="raffle-number"></div>
         </div>
     </div>
-
-    <div class="glass-panel manual-panel">
-        <h2>Check-in manual</h2>
-        <p style="color: var(--text-muted); margin-bottom: 1rem;">Si el invitado no trae QR, identifica por nombre, teléfono, escuela o titular. Para marcar entrada se requiere tu contraseña de staff.</p>
-        <form method="GET" action="{% url 'scanner' %}" class="manual-search">
-            <div>
-                <label>Buscar invitado</label>
-                <input type="text" name="q" value="{{ manual_query }}" placeholder="Nombre, teléfono, correo, escuela o titular">
-            </div>
-            <button type="submit" class="btn">Buscar</button>
-        </form>
-
-        {% if manual_query %}
-        <div class="manual-results">
-            {% for guest in manual_results %}
-            <div class="manual-row">
-                <div>
-                    <div class="manual-name">{{ guest.name }}</div>
-                    <div class="manual-meta">
-                        {{ guest.get_guest_type_display }} · {{ guest.role.name|default:"Sin Rol" }} · Rifa #{{ guest.raffle_number }}
-                        {% if guest.parent %} · Titular: {{ guest.parent.name }}{% endif %}
-                    </div>
-                    <div class="manual-meta">
-                        {{ guest.phone|default:"Sin teléfono" }}{% if guest.school %} · {{ guest.school }}{% endif %}
-                    </div>
-                </div>
-                {% if guest.is_checked_in %}
-                <div class="manual-status">Ya ingresó</div>
-                {% else %}
-                <form method="POST" action="{% url 'manual_checkin' guest.pk %}" class="manual-check-form">
-                    {% csrf_token %}
-                    <input type="hidden" name="next" value="{{ request.get_full_path }}">
-                    <input type="password" name="staff_password" placeholder="Contraseña de staff" autocomplete="current-password" required>
-                    <button type="submit" class="btn">Confirmar llegada</button>
-                </form>
-                {% endif %}
-            </div>
-            {% empty %}
-            <p style="color: var(--text-muted);">No encontré invitados con esa búsqueda.</p>
-            {% endfor %}
-        </div>
-        {% endif %}
-    </div>
+    {% endif %}
 </div>
 {% endblock %}
 
 {% block extra_js %}
 <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js" type="text/javascript"></script>
+<script src="{% static 'events/face-checkin.js' %}"></script>
 <script>
-    let html5QrcodeScanner;
+    let html5QrcodeScanner = null;
     const readerElementId = "reader";
     let isScanning = false;
     const csrfToken = '{{ csrf_token }}';
-    
-    // Web Audio API context
-    const AudioContext = window.AudioContext || window.webkitAudioContext;
-    const audioCtx = AudioContext ? new AudioContext() : null;
+    const faceCheckinUrl = '{% url "api_check_in_face" %}';
+
+    const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+    const audioCtx = AudioContextClass ? new AudioContextClass() : null;
 
     function playTone(frequency, type, duration) {
         if (!audioCtx) return;
@@ -260,16 +530,24 @@
         setTimeout(() => playTone(250, 'sawtooth', 0.4), 300);
     }
 
-    function onScanSuccess(decodedText, decodedResult) {
-        if (!isScanning) return;
+    function stopQrScanner() {
         isScanning = false;
-        
-        // Pause scanning to process
-        if(html5QrcodeScanner) {
-            html5QrcodeScanner.clear();
+        if (html5QrcodeScanner) {
+            const instance = html5QrcodeScanner;
+            html5QrcodeScanner = null;
+            try {
+                const cleared = instance.clear();
+                if (cleared && typeof cleared.catch === 'function') {
+                    cleared.catch(() => {});
+                }
+            } catch (_) {}
         }
-        
-        document.getElementById('scan-btn').style.display = 'inline-block';
+    }
+
+    function onScanSuccess(decodedText) {
+        if (!isScanning) return;
+        stopQrScanner();
+        document.getElementById('scan-btn').style.display = 'inline-flex';
 
         const value = decodedText.trim();
         const uuid = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
@@ -303,49 +581,27 @@
             url = qr.pathname;
         }
 
-        // Send to backend
         fetch(url, options)
-        .then(response => response.json())
-        .then(data => {
-            showResult(data);
-        })
-        .catch(error => {
-            showResult({ success: false, message: 'Error de conexión con el servidor.' });
-        });
+            .then((response) => response.json())
+            .then((data) => showResult(data))
+            .catch(() => showResult({success: false, message: 'Error de conexión con el servidor.'}));
     }
-
-    function onScanFailure(error) {
-        // handle scan failure, usually better to ignore and keep scanning
-    }
-
-    // Physical scanner event
-    document.getElementById('manual-uuid').addEventListener('keypress', function(e) {
-        if (e.key === 'Enter') {
-            e.preventDefault();
-            const uuid = this.value.trim();
-            if (uuid) {
-                // Simulate scan success
-                if (!isScanning) isScanning = true; 
-                onScanSuccess(uuid, null);
-                this.value = ''; // clear input
-            }
-        }
-    });
 
     function startScanner() {
         document.getElementById('result-card').style.display = 'none';
         if (typeof Html5QrcodeScanner !== 'function') {
-            showResult({success: false, message: 'Cámara no disponible. Usa la búsqueda manual.'});
+            showResult({success: false, message: 'Cámara no disponible. Usa reconocimiento facial o búsqueda por nombre.'});
             return;
         }
+        stopQrScanner();
         document.getElementById('scan-btn').style.display = 'none';
-        
+
         html5QrcodeScanner = new Html5QrcodeScanner(
-            readerElementId, 
-            { fps: 10, qrbox: {width: 250, height: 250} }, 
-            /* verbose= */ false);
-            
-        html5QrcodeScanner.render(onScanSuccess, onScanFailure);
+            readerElementId,
+            {fps: 10, qrbox: {width: 250, height: 250}},
+            false
+        );
+        html5QrcodeScanner.render(onScanSuccess, () => {});
         isScanning = true;
     }
 
@@ -355,47 +611,370 @@
         const title = document.getElementById('result-title');
         const msg = document.getElementById('result-message');
         const info = document.getElementById('guest-info');
-        
+
         card.style.display = 'block';
         info.style.display = 'none';
-        
+
         if (data.success) {
             if (data.already_checked) {
-                icon.innerHTML = '⚠️';
+                icon.textContent = '⚠️';
                 icon.className = 'result-icon warning-icon';
-                title.innerText = 'Atención';
+                title.textContent = 'Atención';
                 title.style.color = '#f59e0b';
                 playErrorBeep();
             } else {
-                icon.innerHTML = '✅';
+                icon.textContent = '✅';
                 icon.className = 'result-icon success-icon';
-                title.innerText = 'Acceso Concedido';
+                title.textContent = 'Acceso Concedido';
                 title.style.color = 'var(--success)';
                 playSuccessBeep();
             }
-            
-            msg.innerText = data.message;
-            
+
+            msg.textContent = data.message || '';
+
             if (data.guest) {
                 info.style.display = 'block';
-                document.getElementById('guest-name').innerText = data.guest.name;
-                document.getElementById('guest-role').innerText = data.guest.guest_type + ' · ' + data.guest.role;
-                document.getElementById('guest-school').innerText = data.guest.school || '';
-                document.getElementById('guest-raffle').innerText = 'Rifa #' + data.guest.raffle_number;
+                document.getElementById('guest-name').textContent = data.guest.name;
+                document.getElementById('guest-role').textContent = data.guest.guest_type + ' · ' + data.guest.role;
+                document.getElementById('guest-school').textContent = data.guest.school || '';
+                document.getElementById('guest-raffle').textContent = 'Rifa #' + data.guest.raffle_number;
             }
         } else {
-            icon.innerHTML = '❌';
+            icon.textContent = '❌';
             icon.className = 'result-icon error-icon';
-            title.innerText = 'Acceso Denegado';
+            title.textContent = 'Acceso Denegado';
             title.style.color = 'var(--danger)';
-            msg.innerText = data.message;
+            msg.textContent = data.message || 'No se pudo completar el check-in.';
             playErrorBeep();
         }
     }
 
-    // Auto start scanner on load
-    document.addEventListener("DOMContentLoaded", function() {
-        startScanner();
+    document.addEventListener('DOMContentLoaded', () => {
+        const scanBtn = document.getElementById('scan-btn');
+        if (scanBtn) {
+            scanBtn.addEventListener('click', startScanner);
+        }
+
+        const manualUuid = document.getElementById('manual-uuid');
+        if (manualUuid) {
+            manualUuid.addEventListener('keydown', function (e) {
+                if (e.isComposing) return;
+                if (e.key === 'Enter') {
+                    e.preventDefault();
+                    const uuid = this.value.trim();
+                    if (uuid) {
+                        isScanning = true;
+                        onScanSuccess(uuid);
+                        this.value = '';
+                    }
+                }
+            });
+        }
+
+        // Facial Check-in Controller
+        const faceVideoWrap = document.getElementById('face-scan-video-wrap');
+        const faceVideo = document.getElementById('face-scan-video');
+        const facePreview = document.getElementById('face-scan-preview');
+        const faceStartBtn = document.getElementById('face-start-btn');
+        const faceIdentifyBtn = document.getElementById('face-identify-btn');
+        const faceSwitchBtn = document.getElementById('face-switch-btn');
+        const faceStopBtn = document.getElementById('face-stop-btn');
+        const facePhotoBtn = document.getElementById('face-photo-btn');
+        const faceFileInput = document.getElementById('face-scan-file');
+        const faceStatus = document.getElementById('face-scan-status');
+        const faceMatchCard = document.getElementById('face-match-card');
+        const faceMatchConfidence = document.getElementById('face-match-confidence');
+        const faceMatchName = document.getElementById('face-match-name');
+        const faceMatchRole = document.getElementById('face-match-role');
+        const faceMatchSchool = document.getElementById('face-match-school');
+        const faceMatchRaffle = document.getElementById('face-match-raffle');
+        const faceMatchNote = document.getElementById('face-match-note');
+        const faceConfirmBtn = document.getElementById('face-confirm-checkin-btn');
+        const faceRetryBtn = document.getElementById('face-retry-btn');
+
+        let faceFacingMode = 'environment';
+        let pendingFaceMatch = null;
+
+        function setFaceStatus(message, tone) {
+            if (!faceStatus) return;
+            faceStatus.textContent = message;
+            faceStatus.dataset.tone = tone || 'info';
+            faceStatus.hidden = !message;
+        }
+
+        function hideFaceMatch() {
+            pendingFaceMatch = null;
+            if (faceMatchCard) faceMatchCard.hidden = true;
+        }
+
+        function stopFaceCamera() {
+            if (window.CheckInFace) {
+                window.CheckInFace.stopCamera(faceVideo);
+            }
+            if (faceVideoWrap) faceVideoWrap.hidden = true;
+            if (faceIdentifyBtn) faceIdentifyBtn.hidden = true;
+            if (faceSwitchBtn) faceSwitchBtn.hidden = true;
+            if (faceStopBtn) faceStopBtn.hidden = true;
+            if (faceStartBtn) faceStartBtn.hidden = false;
+        }
+
+        async function startFaceCamera() {
+            hideFaceMatch();
+            document.getElementById('result-card').style.display = 'none';
+            if (!window.CheckInFace) {
+                setFaceStatus('El módulo de reconocimiento facial no está disponible.', 'error');
+                return;
+            }
+            faceStartBtn.disabled = true;
+            try {
+                setFaceStatus('Iniciando cámara y cargando modelos faciales...', 'info');
+                await Promise.all([
+                    window.CheckInFace.startCamera(faceVideo, faceFacingMode),
+                    window.CheckInFace.ensureModels(setFaceStatus),
+                ]);
+                faceVideoWrap.hidden = false;
+                faceIdentifyBtn.hidden = false;
+                faceSwitchBtn.hidden = false;
+                faceStopBtn.hidden = false;
+                faceStartBtn.hidden = true;
+                setFaceStatus('Enfoca el rostro del invitado y toca "Identificar rostro".', 'info');
+            } catch (error) {
+                stopFaceCamera();
+                setFaceStatus(error.message || 'No se pudo abrir la cámara. Puedes usar "Usar foto".', 'error');
+            } finally {
+                faceStartBtn.disabled = false;
+            }
+        }
+
+        async function postFacePayload(payload) {
+            const response = await fetch(faceCheckinUrl, {
+                method: 'POST',
+                credentials: 'same-origin',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'X-CSRFToken': csrfToken,
+                    'X-Requested-With': 'XMLHttpRequest',
+                },
+                body: JSON.stringify(payload),
+            });
+            return response.json();
+        }
+
+        async function identifyDescriptor(descriptor) {
+            document.getElementById('result-card').style.display = 'none';
+            setFaceStatus('Buscando coincidencia en la lista de invitados...', 'info');
+            const data = await postFacePayload({action: 'identify', descriptor});
+            if (!data.success || !data.guest) {
+                hideFaceMatch();
+                setFaceStatus(data.message || 'Coincidencia insuficiente. Vuelve a sacar la imagen.', 'error');
+                playErrorBeep();
+                return;
+            }
+
+            if (data.decision === 'auto_checked_in') {
+                hideFaceMatch();
+                setFaceStatus(
+                    data.already_checked
+                        ? data.message
+                        : 'Coincidencia alta (' + (data.confidence || 0) + '%). Check-in registrado automáticamente.',
+                    data.already_checked ? 'error' : 'success'
+                );
+                showResult(data);
+                return;
+            }
+
+            pendingFaceMatch = {guestId: data.guest.id, descriptor};
+            faceMatchConfidence.dataset.tier = 'warning';
+            faceMatchConfidence.textContent = (data.confidence || 0) + '% de coincidencia · Requiere autorización';
+            faceMatchName.textContent = data.guest.name;
+            faceMatchRole.textContent = data.guest.guest_type + ' · ' + data.guest.role;
+            faceMatchSchool.textContent = data.guest.school || '';
+            faceMatchRaffle.textContent = 'Rifa #' + data.guest.raffle_number;
+            faceMatchNote.textContent = data.message || '';
+
+            if (data.already_checked) {
+                faceConfirmBtn.hidden = true;
+                setFaceStatus(data.message, 'error');
+                playErrorBeep();
+            } else {
+                faceConfirmBtn.hidden = false;
+                setFaceStatus('Coincidencia entre 75% y 89%. Revisa y autoriza el ingreso o vuelve a sacar la imagen.', 'info');
+                playTone(620, 'sine', 0.14);
+            }
+            faceMatchCard.hidden = false;
+        }
+
+        if (faceStartBtn) {
+            faceStartBtn.addEventListener('click', startFaceCamera);
+        }
+
+        if (faceSwitchBtn) {
+            faceSwitchBtn.addEventListener('click', async () => {
+                faceFacingMode = faceFacingMode === 'environment' ? 'user' : 'environment';
+                await startFaceCamera();
+            });
+        }
+
+        if (faceStopBtn) {
+            faceStopBtn.addEventListener('click', () => {
+                stopFaceCamera();
+                setFaceStatus('', 'info');
+            });
+        }
+
+        if (faceIdentifyBtn) {
+            faceIdentifyBtn.addEventListener('click', async () => {
+                faceIdentifyBtn.disabled = true;
+                hideFaceMatch();
+                try {
+                    setFaceStatus('Analizando rostro...', 'info');
+                    const result = await window.CheckInFace.extractDescriptorFromVideo(faceVideo, facePreview, {
+                        allowMultiplePickLargest: true,
+                        onStatus: setFaceStatus,
+                    });
+                    if (!result.ok) {
+                        setFaceStatus(result.error, 'error');
+                        return;
+                    }
+                    await identifyDescriptor(result.descriptor);
+                } catch (error) {
+                    setFaceStatus(error.message || 'Error al analizar el rostro.', 'error');
+                } finally {
+                    faceIdentifyBtn.disabled = false;
+                }
+            });
+        }
+
+        const faceGalleryBtn = document.getElementById('face-gallery-btn');
+        const faceGalleryInput = document.getElementById('face-scan-gallery-file');
+
+        async function handleFaceScanFile(file, triggerBtn, inputEl) {
+            if (!file) return;
+            if (triggerBtn) triggerBtn.disabled = true;
+            hideFaceMatch();
+            try {
+                setFaceStatus('Analizando imagen...', 'info');
+                const result = await window.CheckInFace.extractDescriptorFromFile(file, facePreview, {
+                    allowMultiplePickLargest: true,
+                    onStatus: setFaceStatus,
+                });
+                if (!result.ok) {
+                    setFaceStatus(result.error, 'error');
+                    return;
+                }
+                await identifyDescriptor(result.descriptor);
+            } catch (error) {
+                setFaceStatus(error.message || 'No se pudo analizar la imagen.', 'error');
+            } finally {
+                if (triggerBtn) triggerBtn.disabled = false;
+                if (inputEl) inputEl.value = '';
+            }
+        }
+
+        if (facePhotoBtn && faceFileInput) {
+            facePhotoBtn.addEventListener('click', () => faceFileInput.click());
+            faceFileInput.addEventListener('change', () => {
+                const file = faceFileInput.files && faceFileInput.files[0];
+                handleFaceScanFile(file, facePhotoBtn, faceFileInput);
+            });
+        }
+
+        if (faceGalleryBtn && faceGalleryInput) {
+            faceGalleryBtn.addEventListener('click', () => faceGalleryInput.click());
+            faceGalleryInput.addEventListener('change', () => {
+                const file = faceGalleryInput.files && faceGalleryInput.files[0];
+                handleFaceScanFile(file, faceGalleryBtn, faceGalleryInput);
+            });
+        }
+
+        if (faceConfirmBtn) {
+            faceConfirmBtn.addEventListener('click', async () => {
+                if (!pendingFaceMatch) return;
+                faceConfirmBtn.disabled = true;
+                try {
+                    const data = await postFacePayload({
+                        action: 'checkin',
+                        guest_id: pendingFaceMatch.guestId,
+                        descriptor: pendingFaceMatch.descriptor,
+                    });
+                    hideFaceMatch();
+                    stopFaceCamera();
+                    setFaceStatus('', 'info');
+                    showResult(data);
+                } catch (_) {
+                    setFaceStatus('Error de conexión al confirmar el check-in facial.', 'error');
+                } finally {
+                    faceConfirmBtn.disabled = false;
+                }
+            });
+        }
+
+        if (faceRetryBtn) {
+            faceRetryBtn.addEventListener('click', () => {
+                hideFaceMatch();
+                if (facePreview) facePreview.hidden = true;
+                document.getElementById('result-card').style.display = 'none';
+                setFaceStatus('Listo para escanear otro rostro.', 'info');
+            });
+        }
+
+        // Tabs Controller (selection by activation because tabs control camera media)
+        const tabs = Array.from(document.querySelectorAll('.checkin-tablist [role="tab"]'));
+        const panels = Array.from(document.querySelectorAll('.checkin-panel[role="tabpanel"]'));
+
+        function activateTab(selectedTab) {
+            const targetId = selectedTab.dataset.tabTarget;
+            for (const tab of tabs) {
+                const isSelected = tab === selectedTab;
+                tab.setAttribute('aria-selected', String(isSelected));
+                tab.toggleAttribute('focusgroupstart', isSelected);
+            }
+            for (const panel of panels) {
+                panel.hidden = panel.id !== targetId;
+            }
+            selectedTab.scrollIntoView({block: 'nearest', inline: 'nearest'});
+            const resultCard = document.getElementById('result-card');
+            if (resultCard) resultCard.style.display = 'none';
+
+            if (targetId === 'panel-qr') {
+                stopFaceCamera();
+                startScanner();
+            } else if (targetId === 'panel-face') {
+                stopQrScanner();
+            } else {
+                stopQrScanner();
+                stopFaceCamera();
+            }
+        }
+
+        tabs.forEach((tab, index) => {
+            tab.addEventListener('click', () => activateTab(tab));
+            tab.addEventListener('keydown', (e) => {
+                if (e.key === 'ArrowRight') {
+                    e.preventDefault();
+                    tabs[(index + 1) % tabs.length].focus();
+                } else if (e.key === 'ArrowLeft') {
+                    e.preventDefault();
+                    tabs[(index - 1 + tabs.length) % tabs.length].focus();
+                } else if (e.key === 'Home') {
+                    e.preventDefault();
+                    tabs[0].focus();
+                } else if (e.key === 'End') {
+                    e.preventDefault();
+                    tabs[tabs.length - 1].focus();
+                }
+            });
+        });
+
+        window.addEventListener('pagehide', () => {
+            stopQrScanner();
+            stopFaceCamera();
+        });
+
+        const initialTab = tabs.find((tab) => tab.getAttribute('aria-selected') === 'true') || tabs[0];
+        if (initialTab && initialTab.dataset.tabTarget === 'panel-qr' && document.getElementById(readerElementId)) {
+            startScanner();
+        }
     });
 </script>
 

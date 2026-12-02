@@ -1,0 +1,39 @@
+<fieldset class="face-capture-box" data-face-widget data-has-face="{% if has_face_profile %}1{% else %}0{% endif %}">
+    <legend>Reconocimiento facial (Opcional)</legend>
+    <div class="face-capture-head">
+        <span class="face-pill" data-face-badge data-state="{% if has_face_profile %}saved{% else %}empty{% endif %}">
+            {% if has_face_profile %}Rostro registrado{% else %}Sin rostro registrado{% endif %}
+        </span>
+    </div>
+    <p class="face-capture-help">
+        Toma una foto con cámara o sube una imagen de tu galería para permitir check-in facial si el invitado no trae su QR. Solo se guarda el perfil numérico (no se almacena la foto).
+    </p>
+
+    <input type="hidden" name="face_descriptor" value="" data-face-descriptor>
+    {% if allow_clear %}
+    <input type="hidden" name="clear_face_descriptor" value="0" data-face-clear>
+    {% endif %}
+
+    <div class="face-video-wrap" data-face-video-wrap hidden>
+        <video class="face-video" data-face-video playsinline autoplay muted></video>
+    </div>
+
+    <canvas class="face-preview-canvas" data-face-preview hidden aria-label="Vista previa del rostro detectado"></canvas>
+
+    <div class="face-actions">
+        <button type="button" class="btn btn-secondary face-btn" data-face-open-camera>Cámara en vivo</button>
+        <button type="button" class="btn face-btn" data-face-capture hidden>Capturar rostro</button>
+        <button type="button" class="btn btn-secondary face-btn" data-face-switch hidden>Cambiar cámara</button>
+        <button type="button" class="btn btn-secondary face-btn" data-face-close hidden>Cerrar cámara</button>
+
+        <input type="file" accept="image/*" capture="user" class="visually-hidden" data-face-camera-file aria-label="Tomar foto del rostro con cámara">
+        <button type="button" class="btn btn-secondary face-btn" data-face-take-photo-btn>Tomar foto</button>
+
+        <input type="file" accept="image/*" class="visually-hidden" data-face-gallery-file aria-label="Subir imagen desde galería">
+        <button type="button" class="btn btn-secondary face-btn" data-face-upload-btn>Subir imagen</button>
+
+        <button type="button" class="btn btn-danger face-btn" data-face-remove {% if not has_face_profile %}hidden{% endif %}>Quitar rostro</button>
+    </div>
+
+    <p class="face-status" role="status" aria-live="polite" data-face-status hidden></p>
+</fieldset>
